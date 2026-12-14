@@ -77,6 +77,7 @@ const state = {
   briefingRev: 0,
   briefings: [],
   briefingArchive: [],
+  autoBriefingAccuracy: null,
   selectedBriefingDate: null,
   selectedBriefingId: null,
   briefingPhase: "LIVE_DESKTOP",
@@ -405,6 +406,7 @@ async function loadBriefings() {
   state.briefingRev = res.revision;
   state.briefings = res.briefings || [];
   state.briefingArchive = arch.days || [];
+  state.autoBriefingAccuracy = arch.auto_briefing_accuracy || null;
   if (arch.recommended_phase) state.recommendedPhase = arch.recommended_phase;
   if (arch.globex_trading_date_et) state.globexTodayEt = arch.globex_trading_date_et;
 }
@@ -1764,6 +1766,43 @@ function renderBriefingView() {
                   el("strong", { class: "small", text: pr.levels_touched.join(", ") }),
                 ])
               : null,
+            pr.setup_scan
+              ? el("div", { class: "data-row" }, [
+                  el("span", { class: "small muted", text: "Regelwerk-Scanner (5m-Benchmark)" }),
+                  el("strong", {
+                    class: "small tabular",
+                    text: pr.setup_scan.filtered_red_day
+                      ? `Rote Ampel (Handelsverbot) · theoretisch ${pr.setup_scan.variant_b_count}x B / ${pr.setup_scan.variant_a_count}x A`
+                      : `Variante B: ${pr.setup_scan.variant_b_count}x · Kontrolle A: ${pr.setup_scan.variant_a_count}x`,
+                  }),
+                ])
+              : null,
+            pr.setup_scan && pr.setup_scan.variant_b_first_outcome && !pr.setup_scan.filtered_red_day
+              ? (() => {
+                  const fb = pr.setup_scan.variant_b_first_outcome;
+                  const fbDe = etTimeToBerlin(pr.prev_trading_date, fb.entry_time_et);
+                  const isPos = Number(fb.net_r_2_0) > 0;
+                  return el("div", { class: "data-row" }, [
+                    el("span", { class: "small muted", text: "1. Variante-B-Chance (1-and-Done)" }),
+                    el("strong", {
+                      class: `small tabular ${isPos ? "pos" : "neg"}`,
+                      text: `${fbDe} Uhr ${fb.direction} · ${fb.exit_reason} · 2:1 ${fmtNum(fb.net_r_2_0, "\u00A0R")} · 1,5:1 ${fmtNum(fb.net_r_1_5, "\u00A0R")}`,
+                    }),
+                  ]);
+                })()
+              : null,
+            pr.setup_scan &&
+            (pr.setup_scan.filtered_stop_too_wide_count > 0 ||
+              pr.setup_scan.filtered_obstacle_count > 0 ||
+              pr.setup_scan.filtered_stop_too_tight_count > 0)
+              ? el("div", { class: "data-row" }, [
+                  el("span", { class: "small muted", text: "Durch Schutzregeln gefiltert (B)" }),
+                  el("strong", {
+                    class: "small tabular muted",
+                    text: `${pr.setup_scan.filtered_stop_too_wide_count}x Stop > 25 Pkt. · ${pr.setup_scan.filtered_obstacle_count}x Wand < 1,5 R · ${pr.setup_scan.filtered_stop_too_tight_count}x Stop < 12 Pkt.`,
+                  }),
+                ])
+              : null,
           ]),
           pr.learning_note
             ? el("p", { class: "small muted", style: "margin:10px 0 0;", text: `Lern-Notiz: ${pr.learning_note}` })
@@ -2037,6 +2076,36 @@ function renderBriefingView() {
     );
   });
 
+  const autoAcc = state.autoBriefingAccuracy;
+  const freq5 = autoAcc && autoAcc.setup_frequency ? autoAcc.setup_frequency.last_5_sessions : null;
+  const freqAll = autoAcc && autoAcc.setup_frequency ? autoAcc.setup_frequency.all_time : null;
+  const freqSummaryBox =
+    freq5 && freqAll && freqAll.sessions_scanned > 0
+      ? el("div", { class: "data-list", style: "margin-bottom:8px;" }, [
+          el("div", { class: "data-row" }, [
+            el("span", { class: "small muted", text: `Chancen letzte ${freq5.sessions_scanned} Handelstage (B / A)` }),
+            el("strong", {
+              class: "small tabular",
+              text: `B: ${freq5.variant_b_total_setups} Setups (${freq5.variant_b_days_with_setup} Tage, ${freq5.variant_b_no_trade_days} No-Trade) · A: ${freq5.variant_a_total_setups}x`,
+            }),
+          ]),
+          el("div", { class: "data-row" }, [
+            el("span", { class: "small muted", text: "1-and-Done Benchmark letzte 5 Tage (B)" }),
+            el("strong", {
+              class: `small tabular ${Number(freq5.variant_b_cum_net_r_2_0) >= 0 ? "pos" : "neg"}`,
+              text: `${freq5.variant_b_first_wins_2r}W / ${freq5.variant_b_first_losses_2r}L / ${freq5.variant_b_first_time_stops} TS · 2:1 ${fmtNum(freq5.variant_b_cum_net_r_2_0, "\u00A0R")} · 1,5:1 ${fmtNum(freq5.variant_b_cum_net_r_1_5, "\u00A0R")}`,
+            }),
+          ]),
+          el("div", { class: "data-row" }, [
+            el("span", { class: "small muted", text: `Gesamt-Speicher (${freqAll.sessions_scanned} Tage)` }),
+            el("strong", {
+              class: "small tabular",
+              text: `B: ${freqAll.variant_b_total_setups}x (${fmtNum(freqAll.variant_b_cum_net_r_2_0, "\u00A0R")}) · A: ${freqAll.variant_a_total_setups}x (${fmtNum(freqAll.variant_a_cum_net_r_2_0, "\u00A0R")}) · Gefiltert: ${freqAll.filtered_stop_too_wide_total}x >25 Pkt.`,
+            }),
+          ]),
+        ])
+      : null;
+
   const archiveDetails = el(
     "details",
     {
@@ -2046,10 +2115,11 @@ function renderBriefingView() {
     },
     [
       el("summary", { class: "archive-summary" }, [
-        el("span", { class: "panel-title", text: `Briefing-Archiv (${archiveDays.length} Handelstage)` }),
+        el("span", { class: "panel-title", text: `Briefing-Archiv & Chancen-Statistik (${archiveDays.length} Handelstage)` }),
         el("span", { class: "small muted", text: "Ein-/Ausklappen" }),
       ]),
       el("div", { style: "margin-top:12px;display:grid;gap:12px;" }, [
+        freqSummaryBox,
         el("div", { class: "header-actions" }, [
           importJsonInput,
           el("button", {
