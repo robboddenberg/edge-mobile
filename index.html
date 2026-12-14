@@ -33,12 +33,12 @@
           <span class="nav-label">Briefing</span>
           <kbd>1</kbd>
         </button>
-        <button class="nav-item" type="button" data-view="live">
+        <button class="nav-item" type="button" data-view="live" data-desktop-only="true">
           <span class="nav-dot" aria-hidden="true"></span>
           <span class="nav-label">Live-Sim</span>
           <kbd>2</kbd>
         </button>
-        <button class="nav-item" type="button" data-view="backtest">
+        <button class="nav-item" type="button" data-view="backtest" data-desktop-only="true">
           <span class="nav-dot" aria-hidden="true"></span>
           <span class="nav-label">Backtest-Studio</span>
           <kbd>3</kbd>
@@ -48,7 +48,7 @@
           <span class="nav-label">Journal</span>
           <kbd>4</kbd>
         </button>
-        <button class="nav-item" type="button" data-view="vault">
+        <button class="nav-item" type="button" data-view="vault" data-desktop-only="true">
           <span class="nav-dot" aria-hidden="true"></span>
           <span class="nav-label">Stufenplan &amp; Rechner</span>
           <kbd>5</kbd>
@@ -69,7 +69,7 @@
         <div class="sidebar-status" id="sidebar-status">
           <span class="status-label">Instrument</span>
           <strong class="tabular">MNQ · 2,00&nbsp;$/Pkt.</strong>
-          <span class="status-meta tabular" id="sidebar-today-et">ET wird geladen ...</span>
+          <span class="status-meta tabular" id="sidebar-today-et">Europa-Zeit wird geladen ...</span>
         </div>
 
         <div class="sidebar-controls">
@@ -110,7 +110,10 @@
     <main class="main-content" id="main-content">
       <div class="editorial-bar">
         <p class="editorial-line" id="editorial-status-line">Bereite deinen Handelstag in Ruhe vor.</p>
-        <span class="editorial-meta tabular" id="editorial-clock-line"></span>
+        <div class="editorial-right">
+          <button type="button" class="stage-compass-pill tabular" id="stage-compass-pill" hidden></button>
+          <span class="editorial-meta tabular" id="editorial-clock-line"></span>
+        </div>
       </div>
 
       <section id="view-briefing" class="view is-active" aria-labelledby="nav-briefing-title"></section>
@@ -128,11 +131,11 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/></svg>
         <span>Briefing</span>
       </button>
-      <button class="mnav-item" type="button" data-view="live">
+      <button class="mnav-item" type="button" data-view="live" data-desktop-only="true">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         <span>Live-Sim</span>
       </button>
-      <button class="mnav-item" type="button" data-view="backtest">
+      <button class="mnav-item" type="button" data-view="backtest" data-desktop-only="true">
         <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg>
         <span>Backtest</span>
       </button>
@@ -140,7 +143,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
         <span>Journal</span>
       </button>
-      <button class="mnav-item" type="button" data-view="vault">
+      <button class="mnav-item" type="button" data-view="vault" data-desktop-only="true">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
         <span>Tresor</span>
       </button>

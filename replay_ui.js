@@ -12,6 +12,11 @@ import {
   importBackupIntoStandalone,
   isStandalonePwa,
 } from "./shim.js";
+import {
+  etClockToBerlin,
+  etClockToBerlinWithTz,
+  getBerlinSessionWindows,
+} from "./time_display.js";
 
 const DIAG_LABELS = {
   VWAP_ALIGNED: "VWAP-Seite OK",
@@ -26,6 +31,7 @@ const DIAG_LABELS = {
   OBSTACLE_TOO_CLOSE: "Hindernis < 1,5 R entfernt",
 };
 
+const MARKET_DAY_CHIPS = ["Trend-Tag", "IB-Fakeout", "Chop / Seitwärts", "Runaway", "News-Volatil"];
 const QUICK_CHIPS = ["Ruhig", "Geduldig", "Fokussiert", "Unsicher", "FOMO", "Ungeduldig"];
 
 function fmtUsdCents(cents) {
@@ -197,18 +203,19 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
     ctx.fillStyle = col;
     ctx.fillRect(cx - candleW / 2, topY, candleW, Math.max(2, botY - topY));
 
-    // Zeit-Beschriftungen unten alle ~6 Kerzen (Rand-Labels innen ausgerichtet gegen Abschneiden)
+    // Zeit-Beschriftungen unten alle ~6 Kerzen (stets in deutscher Europa-Uhrzeit, Rand-Labels innen ausgerichtet)
     if (i === 0 || i === visible.length - 1 || i % 6 === 0) {
+      const timeLabelDe = etClockToBerlin(session.trading_date, b.t);
       ctx.fillStyle = txtCol;
       if (i === 0) {
         ctx.textAlign = "left";
-        ctx.fillText(b.t, padL, cssH - 8);
+        ctx.fillText(timeLabelDe, padL, cssH - 8);
       } else if (i === visible.length - 1) {
         ctx.textAlign = "right";
-        ctx.fillText(b.t, cssW - padR, cssH - 8);
+        ctx.fillText(timeLabelDe, cssW - padR, cssH - 8);
       } else {
         ctx.textAlign = "center";
-        ctx.fillText(b.t, cx, cssH - 8);
+        ctx.fillText(timeLabelDe, cx, cssH - 8);
       }
     }
   });
@@ -370,8 +377,10 @@ export function renderReplayView(container, ctx) {
 
   const isBlind = replayState.mode === "BLIND";
   const isLocked = isBlind && completedBlind.has(session.session_id);
+  const sessionWin = getBerlinSessionWindows(session.trading_date);
   const currentBar = bars[replayState.revealedIndex];
   const currentCloseEt = currentBar ? add5MinHHMM(currentBar.t) : "10:00";
+  const currentCloseDe = etClockToBerlinWithTz(session.trading_date, currentCloseEt);
   const canPlaceOrder =
     !isLocked && !replayState.lastResult && currentBar && currentBar.t >= "10:00" && currentBar.t <= "11:35";
 
@@ -538,7 +547,7 @@ export function renderReplayView(container, ctx) {
       ]),
       el("span", {
         class: "mono small replay-clock-badge",
-        text: `${currentCloseEt} ET · ${currentBar ? currentBar.c : ""}`,
+        text: `${currentCloseDe}${sessionWin.is_dst_mismatch ? " · DST -1 Std." : ""} · ${currentBar ? currentBar.c : ""}`,
       }),
     ]),
     el(
@@ -565,7 +574,7 @@ export function renderReplayView(container, ctx) {
     el("button", {
       type: "button",
       class: "btn btn-primary thumb-btn",
-      text: atEnd ? "11:45 ET erreicht" : "+1 Kerze (5m)",
+      text: atEnd ? `${sessionWin.time_stop} ${sessionWin.tz_label} erreicht` : "+1 Kerze (5m)",
       disabled: atEnd || Boolean(replayState.lastResult) || isLocked,
       onClick: async () => {
         if (replayState.revealedIndex < bars.length - 1) {
@@ -678,7 +687,10 @@ export function renderReplayView(container, ctx) {
           }),
           el("span", {
             class: "tag-chip",
-            text: currentBar.t < "10:00" ? "Noch 10:00-ET-Pause abwarten (+1 Kerze)" : "Handelsfenster aktiv",
+            text:
+              currentBar.t < "10:00"
+                ? `Noch ${sessionWin.ib_end}-Uhr-Pause abwarten (+1 Kerze)`
+                : `Handelsfenster aktiv (${sessionWin.entry_start} bis ${sessionWin.time_stop} ${sessionWin.tz_label})`,
           }),
         ]),
       ])
@@ -829,6 +841,7 @@ export function renderReplayView(container, ctx) {
                   replayState.lastEntryIndex = replayState.revealedIndex;
                   replayState.orderDirection = null;
                   replayState.selectedChips = new Set();
+                  replayState.selectedMarketDayChip = null;
                   replayState.noteDraft = "";
                   await refreshReplayData();
                   toast("Blind-Trade verbindlich gebucht! Session gesperrt.", "ok");
@@ -895,7 +908,7 @@ export function renderReplayView(container, ctx) {
           el("div", {}, [
             el("span", {
               class: "eyebrow",
-              text: `Auflösung · Echter Handelstag ${session.trading_date} · Exit ${res.exit_bar_time_et} ET`,
+              text: `Auflösung · Echter Handelstag ${session.trading_date} · Exit ${etClockToBerlinWithTz(session.trading_date, res.exit_bar_time_et)}`,
             }),
             el("h2", {
               text: `${res.exit_reason}: ${fmtUsdCents(res.net_pnl_usd_cents)} (${res.net_r}\u00A0R netto)`,
@@ -945,14 +958,30 @@ export function renderReplayView(container, ctx) {
             })
           )
         ),
-        el("span", { class: "small muted", text: "10-Sekunden-Gefühls-Check:" }),
+        el("span", { class: "small muted", text: "20-Sekunden-Mikro-Journal · 1. Markttag (1 Tap):" }),
+        el(
+          "div",
+          { class: "chip-row" },
+          MARKET_DAY_CHIPS.map((md) =>
+            el("button", {
+              type: "button",
+              class: `chip small-chip ${replayState.selectedMarketDayChip === md ? "is-active" : ""}`,
+              text: md,
+              onClick: () => {
+                replayState.selectedMarketDayChip = replayState.selectedMarketDayChip === md ? null : md;
+                renderReplayView(container, ctx);
+              },
+            })
+          )
+        ),
+        el("span", { class: "small muted", text: "2. Dein Zustand im Moment:" }),
         el(
           "div",
           { class: "chip-row" },
           QUICK_CHIPS.map((ch) =>
             el("button", {
               type: "button",
-              class: `chip ${replayState.selectedChips.has(ch) ? "is-active" : ""}`,
+              class: `chip small-chip ${replayState.selectedChips.has(ch) ? "is-active" : ""}`,
               text: ch,
               onClick: () => {
                 if (replayState.selectedChips.has(ch)) replayState.selectedChips.delete(ch);
@@ -968,14 +997,15 @@ export function renderReplayView(container, ctx) {
             type: "button",
             class: `btn ${isWin ? "btn-pos" : "btn-primary"}`,
             text: isBlind
-              ? "Gefühls-Check sichern & nächste Session"
+              ? "Mikro-Journal sichern & nächste Session"
               : "Im Coach-Log speichern & weiter üben",
             onClick: async () => {
               try {
                 if (isBlind) {
                   const chips = Array.from(replayState.selectedChips);
                   const noteText = (replayState.noteDraft || "").trim();
-                  if (replayState.lastCommittedTradeId && (chips.length > 0 || noteText)) {
+                  const marketChip = replayState.selectedMarketDayChip || null;
+                  if (replayState.lastCommittedTradeId && (chips.length > 0 || noteText || marketChip)) {
                     const fresh = await apiFetch("/api/readiness");
                     const btRev =
                       (fresh && fresh.revisions && fresh.revisions.trades_backtest) ??
@@ -988,16 +1018,18 @@ export function renderReplayView(container, ctx) {
                         mode: "BACKTEST",
                         if_revision: btRev,
                         emotion_chips: chips,
+                        market_day_chip: marketChip,
                         notes: noteText,
                       }),
                     });
-                    toast("Gefühls-Check gespeichert! Weiter zur nächsten Blind-Session.", "ok");
+                    toast("Mikro-Journal gespeichert! Weiter zur nächsten Blind-Session.", "ok");
                   }
                   replayState.lastResult = null;
                   replayState.lastCommittedTradeId = null;
                   replayState.lastCommittedTargetRev = null;
                   replayState.noteDraft = "";
                   replayState.selectedChips = new Set();
+                  replayState.selectedMarketDayChip = null;
                   replayState.sessionId = null;
                   await refreshReplayData();
                   renderReplayView(container, ctx);
@@ -1026,6 +1058,7 @@ export function renderReplayView(container, ctx) {
                     if_revision_learn: revs.learn_progress || 0,
                     process_grade: res.recommended_grade,
                     emotion_chips: Array.from(replayState.selectedChips),
+                    market_day_chip: replayState.selectedMarketDayChip || null,
                     notes: replayState.noteDraft || "",
                   }),
                 });
@@ -1033,6 +1066,7 @@ export function renderReplayView(container, ctx) {
                 replayState.lastResult = null;
                 replayState.noteDraft = "";
                 replayState.selectedChips = new Set();
+                replayState.selectedMarketDayChip = null;
                 await refreshReplayData();
                 renderReplayView(container, ctx);
               } catch (err) {
@@ -1137,11 +1171,12 @@ function renderSyncSection(container, ctx, readiness) {
               blind_trades: bundle.blind_trades || [],
               coach_trades: bundle.coach_trades || [],
               day_logs: bundle.day_logs || [],
+              briefing_reviews: bundle.briefing_reviews || [],
               learn_progress: bundle.learn_progress || null,
             }),
           });
           toast(
-            `PC-Sync fertig: +${resp.imported_blind_trades} Blind-Trades, +${resp.imported_day_logs} Logs, ${resp.merged_cards} SM-2-Karten gemerged!`,
+            `PC-Sync fertig: +${resp.imported_blind_trades} Blind-Trades, +${resp.imported_day_logs} Logs, +${resp.imported_briefing_reviews || 0} Briefing-Reviews, ${resp.merged_cards} SM-2-Karten gemerged!`,
             "ok"
           );
         }

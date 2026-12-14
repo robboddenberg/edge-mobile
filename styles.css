@@ -1519,6 +1519,45 @@ body.focus-mode .secondary-focus {
   border: 0;
 }
 
+.editorial-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stage-compass-pill {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stage-compass-pill:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.stage-compass-pill.is-ready {
+  background: rgba(52, 211, 153, 0.14);
+  border-color: var(--positive);
+  color: var(--positive);
+}
+
+body.is-standalone [data-desktop-only="true"] {
+  display: none !important;
+}
+
+body.is-standalone .mobile-bottomnav {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 @media (max-width: 640px) {
   .replay-canvas {
     height: 250px;
@@ -1528,5 +1567,8 @@ body.focus-mode .secondary-focus {
   }
   .mnav-item span {
     font-size: 0.62rem;
+  }
+  .stage-compass-pill {
+    font-size: 0.72rem;
   }
 }

@@ -7,6 +7,7 @@ import {
   evaluateReplayTrade,
 } from "./replay_engine.js";
 import { createEmptyLearnProgress, mergeLearnProgressLocal } from "./sm2.js";
+import { getBerlinSessionWindows } from "./time_display.js";
 
 const IDB_NAME = "edge_mobile_db_v1";
 const IDB_STORE = "state_kv";
@@ -41,6 +42,7 @@ const DEFAULT_CONFIG = {
 let standaloneMode = false;
 let initialized = false;
 let cachedPack = null;
+let cachedLatestBriefing = undefined;
 let localState = null;
 
 function makeUuid() {
@@ -56,8 +58,9 @@ function emptyStandaloneState() {
     blind_trades: [],
     coach_trades: [],
     day_logs: [],
+    briefing_reviews: [],
     learn_progress: createEmptyLearnProgress(),
-    revisions: { trades_backtest: 0, replay_coach: 0, journal: 0, learn_progress: 0, config: 0 },
+    revisions: { trades_backtest: 0, replay_coach: 0, journal: 0, learn_progress: 0, briefings: 0, config: 0 },
   };
 }
 
@@ -142,16 +145,35 @@ async function ensureLocalStateLoaded() {
     localState = idbObj || lsObj || emptyStandaloneState();
   }
   localState.config = { ...DEFAULT_CONFIG, ...(localState.config || {}) };
+  localState.briefing_reviews = Array.isArray(localState.briefing_reviews) ? localState.briefing_reviews : [];
   localState.learn_progress = localState.learn_progress || createEmptyLearnProgress();
   localState.revisions = {
     trades_backtest: 0,
     replay_coach: 0,
     journal: 0,
     learn_progress: 0,
+    briefings: 0,
     config: 0,
     ...(localState.revisions || {}),
   };
   return localState;
+}
+
+async function loadStaticLatestBriefing() {
+  if (cachedLatestBriefing !== undefined) return cachedLatestBriefing;
+  try {
+    const resp = await fetch("./latest_briefing.json");
+    if (!resp.ok) {
+      cachedLatestBriefing = null;
+      return null;
+    }
+    const parsed = await resp.json();
+    cachedLatestBriefing = parsed && parsed.id && parsed.trading_date ? parsed : null;
+    return cachedLatestBriefing;
+  } catch (_) {
+    cachedLatestBriefing = null;
+    return null;
+  }
 }
 
 async function loadStaticReplayPack() {
@@ -206,6 +228,7 @@ export async function buildMobileSyncExportBundle() {
       blind_trades: st.blind_trades || [],
       coach_trades: st.coach_trades || [],
       day_logs: st.day_logs || [],
+      briefing_reviews: st.briefing_reviews || [],
       learn_progress: st.learn_progress || createEmptyLearnProgress(),
     };
   }
@@ -220,6 +243,7 @@ export async function buildMobileSyncExportBundle() {
     blind_trades: (btRes.trades || []).filter((t) => t.source_origin === "REPLAY_BLIND"),
     coach_trades: [],
     day_logs: (journalRes.entries || []).filter((e) => e.source_origin === "REPLAY_BLIND"),
+    briefing_reviews: [],
     learn_progress: learnRes.progress || createEmptyLearnProgress(),
   };
 }
@@ -292,6 +316,19 @@ export async function importBackupIntoStandalone(bundle) {
           ...createEmptyLearnProgress(),
           completed_blind_sessions: Array.from(derivedCompleted).sort(),
         };
+  const revMap = new Map(
+    (st.briefing_reviews || []).map((r) => [r.briefing_id || r.trading_date, r])
+  );
+  for (const r of Array.isArray(bundle.briefing_reviews) ? bundle.briefing_reviews : []) {
+    if (!r || typeof r !== "object" || !r.trading_date || !r.accuracy) continue;
+    const key = r.briefing_id || r.trading_date;
+    const prev = revMap.get(key);
+    if (!prev || String(r.reviewed_at || "") >= String(prev.reviewed_at || "")) {
+      revMap.set(key, r);
+    }
+  }
+  st.briefing_reviews = Array.from(revMap.values());
+
   st.learn_progress = mergeLearnProgressLocal(st.learn_progress, incomingProg);
   await persistLocalState();
   return { addedBlind, addedCoach, addedLogs };
@@ -342,11 +379,14 @@ async function handleStandaloneRoute(path, options) {
 
   if (pathname === "/api/health") {
     const today = new Date().toISOString().slice(0, 10);
+    const win = getBerlinSessionWindows(today);
     return {
       status: "standalone_pwa",
       today_et: today,
       globex_trading_date_et: today,
       recommended_briefing_phase: "LIVE_DESKTOP",
+      berlin_windows: win,
+      is_dst_mismatch: Boolean(win.is_dst_mismatch),
       standalone: true,
     };
   }
@@ -417,6 +457,7 @@ async function handleStandaloneRoute(path, options) {
       override_lockout: false,
       override_reason: null,
       emotion_chips: bodyObj.emotion_chips || [],
+      market_day_chip: bodyObj.market_day_chip || null,
       notes: String(bodyObj.notes || "").trim(),
       screenshot_id: null,
       import_hash: evalRes.import_hash,
@@ -470,6 +511,7 @@ async function handleStandaloneRoute(path, options) {
       entry_type: bodyObj.entry_type,
       pre_check: null,
       emotion_chips: bodyObj.emotion_chips || [],
+      market_day_chip: bodyObj.market_day_chip || null,
       notes: String(bodyObj.notes || "").trim(),
       screenshot_id: null,
       logged_at: nowIso,
@@ -540,6 +582,8 @@ async function handleStandaloneRoute(path, options) {
     const updated = {
       ...cur,
       emotion_chips: Array.isArray(bodyObj && bodyObj.emotion_chips) ? bodyObj.emotion_chips : cur.emotion_chips,
+      market_day_chip:
+        bodyObj && bodyObj.market_day_chip !== undefined ? bodyObj.market_day_chip : cur.market_day_chip || null,
       notes: typeof (bodyObj && bodyObj.notes) === "string" ? bodyObj.notes.trim() : cur.notes,
     };
     st.blind_trades[idx] = updated;
@@ -577,21 +621,31 @@ async function handleStandaloneRoute(path, options) {
 
   if (pathname === "/api/journal" && method === "POST") {
     const nowIso = new Date().toISOString();
+    const id = makeUuid();
+    const modeVal = bodyObj.mode || "BACKTEST";
+    const tDate = bodyObj.trading_date || nowIso.slice(0, 10);
+    const eType = bodyObj.entry_type;
+    const isSinglePerDay = eType === "PRE_SESSION_CHECK" || eType === "NO_TRADE";
+    const manualHash = computeSyncReplayHash(
+      "MANUAL_DAYLOG",
+      isSinglePerDay ? ["MANUAL", modeVal, tDate, eType] : ["MANUAL", modeVal, tDate, eType, id]
+    );
     const entry = {
-      id: makeUuid(),
-      mode: bodyObj.mode || "BACKTEST",
-      trading_date: bodyObj.trading_date || nowIso.slice(0, 10),
-      entry_type: bodyObj.entry_type,
+      id,
+      mode: modeVal,
+      trading_date: tDate,
+      entry_type: eType,
       pre_check: bodyObj.pre_check || null,
       emotion_chips: bodyObj.emotion_chips || [],
+      market_day_chip: bodyObj.market_day_chip || null,
       notes: String(bodyObj.notes || "").trim(),
       screenshot_id: null,
       logged_at: nowIso,
-      briefing_id: null,
+      briefing_id: bodyObj.briefing_id || null,
       briefing_context: null,
       source_origin: "MANUAL",
       replay_session_id: null,
-      import_hash: null,
+      import_hash: manualHash,
     };
     st.day_logs.push(entry);
     st.revisions.journal += 1;
@@ -600,7 +654,61 @@ async function handleStandaloneRoute(path, options) {
   }
 
   if (pathname === "/api/briefings" || pathname === "/api/briefings/archive") {
-    return { revision: 0, briefings: [], days: [] };
+    const latest = await loadStaticLatestBriefing();
+    if (!latest) {
+      return { revision: st.revisions.briefings || 0, briefings: [], days: [] };
+    }
+    const localRev = (st.briefing_reviews || []).find(
+      (r) => (r.briefing_id && r.briefing_id === latest.id) || r.trading_date === latest.trading_date
+    );
+    const enriched = localRev
+      ? {
+          ...latest,
+          review: {
+            accuracy: localRev.accuracy,
+            note: localRev.note || "",
+            reviewed_at: localRev.reviewed_at,
+          },
+        }
+      : latest;
+    return {
+      revision: st.revisions.briefings || 0,
+      briefings: [enriched],
+      days: [
+        {
+          trading_date: enriched.trading_date,
+          primary_briefing: enriched,
+          phases: [enriched],
+          linked_trades_count: 0,
+          linked_day_logs_count: (st.day_logs || []).filter((d) => d.trading_date === enriched.trading_date).length,
+          session_net_pnl_usd_cents: 0,
+        },
+      ],
+    };
+  }
+
+  if (pathname.startsWith("/api/briefings/") && pathname.endsWith("/review") && method === "PATCH") {
+    const briefingId = decodeURIComponent(pathname.slice("/api/briefings/".length, -"/review".length));
+    const latest = await loadStaticLatestBriefing();
+    const tDate = (latest && latest.trading_date) || new Date().toISOString().slice(0, 10);
+    const nowIso = new Date().toISOString();
+    const reviewItem = {
+      briefing_id: briefingId,
+      trading_date: tDate,
+      accuracy: bodyObj.accuracy,
+      note: String(bodyObj.note || "").trim(),
+      reviewed_at: nowIso,
+    };
+    st.briefing_reviews = (st.briefing_reviews || []).filter(
+      (r) => r.briefing_id !== briefingId && r.trading_date !== tDate
+    );
+    st.briefing_reviews.push(reviewItem);
+    st.revisions.briefings = (st.revisions.briefings || 0) + 1;
+    await persistLocalState();
+    return {
+      revision: st.revisions.briefings,
+      briefing: latest ? { ...latest, review: { accuracy: reviewItem.accuracy, note: reviewItem.note, reviewed_at: nowIso } } : null,
+    };
   }
 
   if (pathname === "/api/briefings/auto-sync") {

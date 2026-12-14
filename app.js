@@ -4,6 +4,11 @@ import { renderLearnView } from "./learn_ui.js";
 import { renderReplayView } from "./replay_ui.js";
 import { detectRuntimeMode, edgeFetch, isStandalonePwa } from "./shim.js";
 import { computeTheoryGateSummary, createEmptyLearnProgress } from "./sm2.js";
+import {
+  etClockToBerlin,
+  etClockToBerlinWithTz,
+  getBerlinSessionWindows,
+} from "./time_display.js";
 
 const VIEW_TITLES = {
   briefing: "Briefing",
@@ -14,6 +19,14 @@ const VIEW_TITLES = {
   learn: "Lernen & Drills",
   replay: "Replay-Trainer",
 };
+
+const MARKET_DAY_CHIPS = [
+  "Trend-Tag",
+  "IB-Fakeout",
+  "Chop / Seitwärts",
+  "Runaway",
+  "News-Volatil",
+];
 
 const DEFAULT_EMOTION_CHIPS = [
   "Ruhig",
@@ -87,6 +100,7 @@ const state = {
   selectedChipsLive: new Set(["Ruhig"]),
   selectedChipsBt: new Set(["Fokussiert"]),
   selectedChipsJournal: new Set(["Geduldig"]),
+  selectedMarketDayJournal: null,
   draftScreenshotLive: null,
   draftScreenshotBt: null,
   draftScreenshotJournal: null,
@@ -221,41 +235,27 @@ function fmtNum(valStr, suffix = "") {
 }
 
 function etTimeToBerlin(tradingDateStr, timeEt) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(tradingDateStr || "")) || !/^\d{2}:\d{2}$/.test(String(timeEt || ""))) {
-    return String(timeEt || "");
+  return etClockToBerlin(tradingDateStr, timeEt);
+}
+
+function fmtAtr5mStatusDe(status) {
+  return (
+    {
+      OK: "Im Korridor",
+      TOO_QUIET: "Sehr ruhig (< 6 Pkt.)",
+      WIDE_WARNING: "Weite Kerzen (Stop prüfen)",
+      CRITICAL_SKIP_RISK: "SKIP-Risiko (Stop > 25 Pkt. wahrscheinlich)",
+    }[status] || "n/a"
+  );
+}
+
+function fmtFreeSpaceDe(dir) {
+  if (!dir) return "n/a";
+  if (dir.distance_points && dir.nearest_level_name) {
+    const tag = { OPEN: "frei", TIGHT: "eng", BLOCKED: "blockiert" }[dir.status] || "";
+    return `${fmtNum(dir.distance_points, "\u00A0Pkt.")} bis ${dir.nearest_level_name}${tag ? ` (${tag})` : ""}`;
   }
-  const [y, m, d] = tradingDateStr.split("-").map(Number);
-  const [hh, mm] = timeEt.split(":").map(Number);
-  const desiredWallMs = Date.UTC(y, m - 1, d, hh, mm, 0);
-  const etFmt = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
-  let utcMs = desiredWallMs + 5 * 3600 * 1000;
-  for (let i = 0; i < 2; i++) {
-    const parts = Object.fromEntries(etFmt.formatToParts(new Date(utcMs)).map((p) => [p.type, p.value]));
-    const wallMs = Date.UTC(
-      Number(parts.year),
-      Number(parts.month) - 1,
-      Number(parts.day),
-      Number(parts.hour),
-      Number(parts.minute),
-      0
-    );
-    utcMs += desiredWallMs - wallMs;
-  }
-  const berlinFmt = new Intl.DateTimeFormat("de-DE", {
-    timeZone: "Europe/Berlin",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
-  return berlinFmt.format(new Date(utcMs));
+  return dir.status === "OPEN" ? "Freie Zone" : "n/a";
 }
 
 function toast(message, kind = "ok") {
@@ -391,7 +391,10 @@ async function loadHealthAndConfig() {
   state.configRev = cfgRes.revision;
   state.config = cfgRes.config;
   const etEl = document.getElementById("sidebar-today-et");
-  if (etEl) etEl.textContent = `Handelstag (ET): ${state.todayEt}`;
+  if (etEl) {
+    const win = getBerlinSessionWindows(state.globexTodayEt || state.todayEt);
+    etEl.textContent = `Fenster: ${win.entry_start} bis ${win.time_stop} ${win.tz_label}${win.is_dst_mismatch ? " (DST -1 Std.)" : ""}`;
+  }
 }
 
 async function loadBriefings() {
@@ -590,8 +593,32 @@ function updateEditorialBar() {
     lineEl.textContent = "Objektive Aufstiegs-Gates und ehrliche Risiko-Simulation.";
   }
 
-  const nowBerlin = new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
-  clockEl.textContent = `${state.todayEt} (ET) · ${nowBerlin} Uhr`;
+  const winNow = getBerlinSessionWindows(state.globexTodayEt || state.todayEt);
+  const nowBerlin = new Date().toLocaleTimeString("de-DE", {
+    timeZone: "Europe/Berlin",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  clockEl.textContent = `${nowBerlin}\u00A0${winNow.tz_label} · Fenster ${winNow.entry_start} bis ${winNow.time_stop}${winNow.is_dst_mismatch ? " · DST -1 Std." : ""}`;
+
+  // 1-Zeilen-Stufen-Kompass (Stufe 0 -> Stufe 1)
+  const compassEl = document.getElementById("stage-compass-pill");
+  if (compassEl) {
+    const r = state.readinessReport;
+    if (r) {
+      compassEl.hidden = false;
+      compassEl.className = `stage-compass-pill tabular ${r.overall_ready ? "is-ready" : ""}`;
+      compassEl.textContent = r.overall_ready
+        ? "6/6 Gates erfüllt · Bereit für Stufe 1 (Live-Sim am PC)"
+        : `Stufe 0 · ${r.passed_gates}/6 Gates · ${r.blind_trade_count}/50 Blind-Trades`;
+      compassEl.onclick = () => {
+        state.replayUiState.subTab = "readiness";
+        setView("replay");
+      };
+    } else {
+      compassEl.hidden = true;
+    }
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1336,19 +1363,20 @@ function renderBriefingView() {
     },
   });
 
-  const actions = [phaseSwitch, manualInput, refreshBtn];
-  if (displayed) {
+  const standalone = isStandalonePwa();
+  const actions = standalone ? [] : [phaseSwitch, manualInput, refreshBtn];
+  if (displayed && !standalone) {
     actions.push(
       el("a", {
         class: "btn btn-sm secondary-focus",
-        href: "/api/briefings/latest/markdown",
+        href: "./api/briefings/latest/markdown",
         target: "_blank",
         rel: "noopener",
         text: "Markdown",
       }),
       el("a", {
         class: "btn btn-sm secondary-focus",
-        href: "/api/briefings/latest/html",
+        href: "./api/briefings/latest/html",
         target: "_blank",
         rel: "noopener",
         text: "Mobile-Ansicht",
@@ -1388,11 +1416,30 @@ function renderBriefingView() {
     root.appendChild(
       el("div", { class: "panel", style: "margin-bottom:16px;" }, [
         el("p", {
-          text: "Es liegt noch kein Briefing vor. Klicke oben auf \"Briefing aktualisieren\" oder prüfe fehlende Handelstage im Archiv.",
+          text: standalone
+            ? "Im Offline-Handy-Modus liegt noch kein aktuelles Tages-Briefing vor. Dein tägliches 15:15-/15:40-Uhr-Briefing kommt per Telegram, und deine Stufe-0-Übungen findest du direkt unter Replay & Lernen."
+            : "Es liegt noch kein Briefing vor. Klicke oben auf \"Briefing aktualisieren\" oder prüfe fehlende Handelstage im Archiv.",
         }),
+        standalone
+          ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;" }, [
+              el("button", {
+                type: "button",
+                class: "btn btn-primary",
+                text: "Zum Replay-Trainer",
+                onClick: () => setView("replay"),
+              }),
+              el("button", {
+                type: "button",
+                class: "btn",
+                text: "Ins Mobile-Journal",
+                onClick: () => setView("journal"),
+              }),
+            ])
+          : null,
       ])
     );
   } else {
+    const briefWin = getBerlinSessionWindows(displayed.trading_date || state.todayEt);
     const lightPillClass =
       displayed.traffic_light === "GREEN"
         ? "pill-pos"
@@ -1449,14 +1496,20 @@ function renderBriefingView() {
 
     const levelRows = [
       el("div", { class: "data-row" }, [
-        el("span", { class: "muted", text: "Asia-Session (18:00 bis 02:00 ET)" }),
+        el("span", {
+          class: "muted",
+          text: `Asia-Session (${briefWin.asia_start} bis ${briefWin.eu_start} ${briefWin.tz_label})`,
+        }),
         el("strong", {
           class: "tabular",
           text: `${fmtNum(displayed.levels.asia_low)} / ${fmtNum(displayed.levels.asia_high)}`,
         }),
       ]),
       el("div", { class: "data-row" }, [
-        el("span", { class: "muted", text: "London/EU-Session (02:00 bis 09:30 ET)" }),
+        el("span", {
+          class: "muted",
+          text: `London/EU-Session (${briefWin.eu_start} bis ${briefWin.ny_open} ${briefWin.tz_label})`,
+        }),
         el("strong", {
           class: "tabular",
           text: `${fmtNum(displayed.levels.eu_low)} / ${fmtNum(displayed.levels.eu_high)}`,
@@ -1476,7 +1529,53 @@ function renderBriefingView() {
           text: `${fmtNum(displayed.levels.last_price)} · ${fmtNum(displayed.atr14_daily_points, "\u00A0Pkt.")}`,
         }),
       ]),
+      el("div", { class: "data-row" }, [
+        el("span", { class: "muted", text: "5m-ATR(14) Stop-Vorwarnung" }),
+        el("strong", {
+          class: `tabular ${
+            displayed.atr5m_stop_status === "CRITICAL_SKIP_RISK"
+              ? "neg"
+              : displayed.atr5m_stop_status === "WIDE_WARNING"
+                ? "warn"
+                : "pos"
+          }`,
+          text:
+            displayed.atr5m_points !== null && displayed.atr5m_points !== undefined
+              ? `${fmtNum(displayed.atr5m_points, "\u00A0Pkt.")} · ${fmtAtr5mStatusDe(displayed.atr5m_stop_status)}`
+              : "n/a",
+        }),
+      ]),
     ];
+    if (displayed.free_space) {
+      levelRows.push(
+        el("div", { class: "data-row" }, [
+          el("span", { class: "muted", text: "Freier Platz Long (oben)" }),
+          el("strong", {
+            class: `tabular ${
+              displayed.free_space.long.status === "BLOCKED"
+                ? "neg"
+                : displayed.free_space.long.status === "TIGHT"
+                  ? "warn"
+                  : "pos"
+            }`,
+            text: fmtFreeSpaceDe(displayed.free_space.long),
+          }),
+        ]),
+        el("div", { class: "data-row" }, [
+          el("span", { class: "muted", text: "Freier Platz Short (unten)" }),
+          el("strong", {
+            class: `tabular ${
+              displayed.free_space.short.status === "BLOCKED"
+                ? "neg"
+                : displayed.free_space.short.status === "TIGHT"
+                  ? "warn"
+                  : "pos"
+            }`,
+            text: fmtFreeSpaceDe(displayed.free_space.short),
+          }),
+        ])
+      );
+    }
     if (displayed.levels.manual_levels && displayed.levels.manual_levels.length) {
       levelRows.push(
         el("div", { class: "data-row" }, [
@@ -1528,10 +1627,27 @@ function renderBriefingView() {
     const rightChildren = [
       el("div", { class: "panel" }, [
         el("div", { class: "panel-head" }, [
-          el("h2", { class: "panel-title", text: "Tages-Ampel & Erwartung" }),
+          el("h2", { class: "panel-title", text: "5-Sekunden-Spielplan & Tages-Ampel" }),
           el("span", { class: `pill ${lightPillClass}`, text: lightLabel }),
         ]),
-        el("p", { style: "margin:0 0 12px;", text: displayed.expectation_text }),
+        briefWin.is_dst_mismatch
+          ? el("div", {
+              class: "pill pill-warn",
+              style: "margin-bottom:10px;",
+              text: `US/EU-Zeitumstellung aktiv (-1 Std.): IB ${briefWin.ny_open} bis ${briefWin.ib_end}, Fenster ${briefWin.entry_start} bis ${briefWin.time_stop} ${briefWin.tz_label}`,
+            })
+          : el("div", {
+              class: "small muted tabular",
+              style: "margin-bottom:8px;",
+              text: `Europa-Fenster: IB ${briefWin.ny_open} bis ${briefWin.ib_end} · Einstieg ${briefWin.entry_start} bis ${briefWin.time_stop} ${briefWin.tz_label}`,
+            }),
+        displayed.trigger_sentence
+          ? el("p", {
+              style: "margin:0 0 10px;font-weight:600;",
+              text: displayed.trigger_sentence,
+            })
+          : null,
+        el("p", { class: "small muted", style: "margin:0 0 12px;", text: displayed.expectation_text }),
         el(
           "div",
           { class: "data-list" },
@@ -1539,16 +1655,35 @@ function renderBriefingView() {
             el("div", { class: "data-row" }, [el("span", { class: "small muted", text: r })])
           )
         ),
+        standalone
+          ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;" }, [
+              el("button", {
+                type: "button",
+                class: "btn btn-pos btn-sm",
+                text: "Heute bewusst No-Trade loggen",
+                onClick: () => setView("journal"),
+              }),
+              el("button", {
+                type: "button",
+                class: "btn btn-primary btn-sm",
+                text: "Abend-Replay üben",
+                onClick: () => setView("replay"),
+              }),
+            ])
+          : null,
       ]),
     ];
 
     if (displayed.open_pulse) {
-      const pulseBerlin = etTimeToBerlin(displayed.trading_date || state.todayEt, displayed.open_pulse.snapshot_time_et);
+      const pulseBerlin = etClockToBerlinWithTz(
+        displayed.trading_date || state.todayEt,
+        displayed.open_pulse.snapshot_time_et
+      );
       rightChildren.push(
         el("div", { class: "panel" }, [
           el("div", { class: "panel-head" }, [
             el("h2", { class: "panel-title", text: "Open-Pulse (NY-Eröffnung)" }),
-            el("span", { class: "pill pill-accent tabular", text: `${pulseBerlin} Uhr` }),
+            el("span", { class: "pill pill-accent tabular", text: pulseBerlin }),
           ]),
           el("p", { style: "margin:0 0 8px;", text: displayed.open_pulse.headline }),
           el("div", { class: "small muted tabular" }, [
@@ -2660,11 +2795,13 @@ function renderJournalView() {
           trading_date: jDate.value,
           entry_type: entryType,
           emotion_chips: Array.from(state.selectedChipsJournal),
+          market_day_chip: state.selectedMarketDayJournal || null,
           notes: jNotes.value.trim() || customDefaultNote,
           screenshot_id: state.draftScreenshotJournal,
         }),
       });
       state.draftScreenshotJournal = null;
+      state.selectedMarketDayJournal = null;
       state.lastSessionClosed = entryType === "SESSION_CLOSE" || entryType === "NO_TRADE";
       await Promise.all([loadJournal(), loadModeData(mode), loadStageVault(), loadBriefings()]);
       updateEditorialBar();
@@ -2685,9 +2822,81 @@ function renderJournalView() {
     }
   };
 
+  const todayBriefingForJournal = state.briefings
+    .slice()
+    .reverse()
+    .find((b) => b.trading_date === (jDate.value || state.todayEt));
+
+  const marketDayRow = el(
+    "div",
+    { class: "chip-row" },
+    MARKET_DAY_CHIPS.map((md) =>
+      el("button", {
+        type: "button",
+        class: `chip small-chip ${state.selectedMarketDayJournal === md ? "is-active" : ""}`,
+        "aria-pressed": String(state.selectedMarketDayJournal === md),
+        text: md,
+        onClick: () => {
+          state.selectedMarketDayJournal = state.selectedMarketDayJournal === md ? null : md;
+          renderJournalView();
+        },
+      })
+    )
+  );
+
+  const quickBriefingReviewBox = todayBriefingForJournal
+    ? el("div", { class: "entry-card", style: "margin-top:14px;" }, [
+        el("div", { class: "entry-top" }, [
+          el("strong", {
+            text: `1-Klick-Briefing-Check (${todayBriefingForJournal.trading_date}, Ampel ${LIGHT_LABELS[todayBriefingForJournal.traffic_light] || todayBriefingForJournal.traffic_light})`,
+          }),
+          todayBriefingForJournal.review
+            ? el("span", {
+                class: "pill pill-pos",
+                text: `Bewertet: ${ACCURACY_LABELS[todayBriefingForJournal.review.accuracy] || todayBriefingForJournal.review.accuracy}`,
+              })
+            : el("span", { class: "pill pill-neutral", text: "Noch unbewertet" }),
+        ]),
+        el("span", { class: "small muted", text: "Passte die heutige Ampel zur echten NY-Session?" }),
+        el(
+          "div",
+          { class: "review-btn-row", style: "margin-top:6px;" },
+          [
+            ["ACCURATE", "Passte", "btn-pos"],
+            ["PARTIAL", "Teilweise", "btn-warn"],
+            ["MISSED", "Daneben", "btn-danger"],
+          ].map(([code, lbl, cls]) =>
+            el("button", {
+              type: "button",
+              class: `btn btn-sm ${todayBriefingForJournal.review && todayBriefingForJournal.review.accuracy === code ? cls : ""}`,
+              text: lbl,
+              onClick: async () => {
+                try {
+                  await apiFetch(`/api/briefings/${encodeURIComponent(todayBriefingForJournal.id)}/review`, {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      if_revision: state.briefingRev,
+                      accuracy: code,
+                      note: jNotes.value.trim(),
+                    }),
+                  });
+                  await loadBriefings();
+                  renderJournalView();
+                  toast(`Briefing-Bewertung "${lbl}" gespeichert.`, "ok");
+                } catch (err) {
+                  toast(`Bewertung fehlgeschlagen: ${err.message}`, "err");
+                }
+              },
+            })
+          )
+        ),
+      ])
+    : null;
+
   const leftCol = el("div", { class: "panel" }, [
     el("div", { class: "panel-head" }, [
-      el("h2", { class: "panel-title", text: "30-Sekunden-Reflexion" }),
+      el("h2", { class: "panel-title", text: "20-Sekunden-Mikro-Journal" }),
       el("span", { class: "small muted", text: `Modus: ${mode}` }),
     ]),
     state.lastSessionClosed
@@ -2697,20 +2906,26 @@ function renderJournalView() {
         ])
       : null,
     el("div", { class: "form-grid" }, [
-      el("label", { class: "field full" }, [el("span", { text: "Datum (ET)" }), jDate]),
+      el("label", { class: "field full" }, [el("span", { text: "Handelstag" }), jDate]),
       el("div", { class: "field full" }, [
-        el("span", { text: "Gefühls-Chips & eigener Wortschatz" }),
+        el("span", { text: "1. Markttag heute (1 Tap)" }),
+        marketDayRow,
+      ]),
+      el("div", { class: "field full" }, [
+        el("span", { text: "2. Dein Zustand & eigener Wortschatz" }),
         buildChipSelector(state.selectedChipsJournal, knownChips),
       ]),
-      el("label", { class: "field full" }, [el("span", { text: "Stichpunkte / eigene Ausdrücke" }), jNotes]),
-      el("div", { class: "field full" }, [
-        buildPasteZone(
-          () => state.draftScreenshotJournal,
-          (id) => {
-            state.draftScreenshotJournal = id;
-          }
-        ),
-      ]),
+      el("label", { class: "field full" }, [el("span", { text: "3. Ein ehrlicher Satz (optional)" }), jNotes]),
+      !isStandalonePwa()
+        ? el("div", { class: "field full" }, [
+            buildPasteZone(
+              () => state.draftScreenshotJournal,
+              (id) => {
+                state.draftScreenshotJournal = id;
+              }
+            ),
+          ])
+        : null,
     ]),
     el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;" }, [
       el("button", {
@@ -2727,11 +2942,18 @@ function renderJournalView() {
       }),
       el("button", {
         type: "button",
+        class: "btn",
+        text: "Pre-Session-Check (60s)",
+        onClick: () => saveJournalType("PRE_SESSION_CHECK", "Pre-Session-Gate ruhig abgehakt, Kopf klar."),
+      }),
+      el("button", {
+        type: "button",
         class: "btn btn-primary",
         text: "Session schließen",
         onClick: () => saveJournalType("SESSION_CLOSE", "Handelstag sauber abgeschlossen."),
       }),
     ]),
+    quickBriefingReviewBox,
   ]);
 
   const patternRows = Array.from(patternStats.entries()).map(([chip, stat]) => {
@@ -2782,6 +3004,9 @@ function renderJournalView() {
           text: entry.entry_type,
         }),
       ]),
+      entry.market_day_chip
+        ? el("div", { class: "small", style: "font-weight:600;", text: `Markttag: ${entry.market_day_chip}` })
+        : null,
       entry.emotion_chips && entry.emotion_chips.length
         ? el("div", { class: "small muted", text: entry.emotion_chips.join(" · ") })
         : null,
@@ -3359,10 +3584,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   wireShellEvents();
   try {
     const isMobilePwa = await detectRuntimeMode();
+    if (isMobilePwa) {
+      document.body.classList.add("is-standalone");
+      state.journalMode = "BACKTEST";
+    }
     await refreshAll();
     if (isMobilePwa) {
       setView("replay");
-      toast("Offline-Handy-Modus aktiv: Lernen, Replay-Trainer & 1-Klick-Backup bereit.", "ok");
+      toast("Offline-Handy-Modus (Stufe 0): Replay, Lernen, Journal & Briefing bereit.", "ok");
     } else {
       await runAutoBriefingSync(true, false);
     }
@@ -3382,7 +3611,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (changed) {
         state.briefingPhase = nextPhase;
         const etEl = document.getElementById("sidebar-today-et");
-        if (etEl) etEl.textContent = `Handelstag (ET): ${state.todayEt}`;
+        if (etEl) {
+          const win = getBerlinSessionWindows(state.globexTodayEt || state.todayEt);
+          etEl.textContent = `Fenster: ${win.entry_start} bis ${win.time_stop} ${win.tz_label}${win.is_dst_mismatch ? " (DST -1 Std.)" : ""}`;
+        }
         updateEditorialBar();
         if (state.config && state.config.auto_briefing_on_start) {
           await runAutoBriefingSync(true, false);
