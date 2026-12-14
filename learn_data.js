@@ -140,10 +140,12 @@ export const LEARN_MODULES = [
         ],
       },
       {
-        heading: "Warum R-Multiples statt Euro-Beträge?",
+        heading: "Warum R-Multiples, 1,5-R-Freiraum und 2026-Volatilität zusammenhängen",
         points: [
-          "1 R normiert jeden Trade auf dein eingegangenes Stop-Risiko, egal ob der Stop 12 oder 24 Punkte groß war.",
-          "Nur mit ehrlichen Gebühren und 2x-Kosten-Stresstest erkennst du, ob dein Setup wirklich eine robuste Kante hat.",
+          "1 R ist niemals eine starre Punktzahl, sondern dein jeweiliger Struktur-Stop im Korridor 12 bis 25 Punkte (z. B. 16 Pkt. Stop = 32 USD Risiko -> 2 R Ziel = 32 Pkt.).",
+          "Die 1,5-R-Freiraum-Regel schützt dich vor unsichtbaren Wänden: Bis zum nächsten großen Level (PDH/PDL, EU, Asia) müssen mind. 1,5 R Platz sein. Im Handy-Chart warnt dich eine Rand-Pille, selbst wenn die Wand außerhalb des Sichtfelds liegt.",
+          "Im 2026er NQ-Niveau (ca. 25.000+ Punkte, oft 5m-ATR > 25 Pkt.) sind viele Tage bewusst Pflicht-SKIPs. Disziplin bedeutet hier: kleine, saubere Strukturkerzen abwarten statt den Stop zu dehnen.",
+          "Nur mit ehrlichen Gebühren (1,50 USD) und 2x-Kosten- plus 2-Tick-Slippage-Stresstest erkennst du, ob dein Setup wirklich eine robuste Kante hat.",
         ],
       },
     ],

@@ -117,10 +117,11 @@ export function buildLearnSvgVisual(visualType) {
       // Langer Docht ueber IBH, Close zurueck darunter
       children.push(drawCandle(148, 66, 22, 72, 62, false));
       children.push(
-        svgText(166, 30, "Docht ohne 5m-Close = Fakeout", {
+        svgText(328, 30, "Docht ohne 5m-Close = Fakeout", {
           fill: "var(--negative)",
-          "font-size": "10",
+          "font-size": "9.5",
           "font-weight": "700",
+          "text-anchor": "end",
         })
       );
     } else {
@@ -221,10 +222,11 @@ export function buildLearnSvgVisual(visualType) {
       })
     );
     children.push(
-      svgText(196, wide ? 86 : 54, wide ? "Pflicht-SKIP (> 25 Pkt.)" : "Rauschen stoppt dich aus", {
+      svgText(328, wide ? 86 : 54, wide ? "Pflicht-SKIP (> 25 Pkt.)" : "Rauschen stoppt dich aus", {
         fill: "var(--negative)",
-        "font-size": "10",
+        "font-size": "9.5",
         "font-weight": "700",
+        "text-anchor": "end",
       })
     );
   } else if (visualType === "runaway_long" || visualType === "runaway_short") {
@@ -260,7 +262,14 @@ export function buildLearnSvgVisual(visualType) {
     children.push(drawCandle(102, 74, 54, 76, 58, true));
     children.push(drawCandle(138, 58, 56, 82, 78, false)); // Pullback an VWAP
     children.push(drawCandle(174, 78, 52, 80, 56, true)); // Bestaetigung am VWAP
-    children.push(svgText(196, 60, "Variante A: VWAP-Pullback", { fill: "var(--positive)", "font-size": "10", "font-weight": "700" }));
+    children.push(
+      svgText(328, 60, "Variante A: VWAP-Pullback", {
+        fill: "var(--positive)",
+        "font-size": "9.5",
+        "font-weight": "700",
+        "text-anchor": "end",
+      })
+    );
   } else if (visualType === "counter_vwap") {
     hLine(34, "#38BDF8", "Session-VWAP");
     hLine(74, "var(--accent)", "IBH");
@@ -573,6 +582,8 @@ function renderModulesSection(container, ctx, progress) {
     quizWrap.appendChild(qBlock);
   });
 
+  const currentModIdx = LEARN_MODULES.findIndex((m) => m.id === activeMod.id);
+  const nextMod = currentModIdx >= 0 && currentModIdx + 1 < LEARN_MODULES.length ? LEARN_MODULES[currentModIdx + 1] : null;
   const actionRow = el("div", { class: "learn-actions-row" }, [
     el("button", {
       type: "button",
@@ -596,6 +607,18 @@ function renderModulesSection(container, ctx, progress) {
         renderLearnView(container, ctx);
       },
     }),
+    isDone && nextMod
+      ? el("button", {
+          type: "button",
+          class: "btn btn-primary",
+          text: `Weiter zu Modul ${nextMod.num}: ${nextMod.title}`,
+          onClick: () => {
+            learnState.activeModuleId = nextMod.id;
+            renderLearnView(container, ctx);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          },
+        })
+      : null,
   ]);
 
   detailCard.appendChild(quizWrap);
@@ -611,20 +634,36 @@ function renderDrillsSection(container, ctx, progress) {
   const filteredCards =
     catFilter === "ALL" ? DRILL_CARDS : DRILL_CARDS.filter((c) => c.category === catFilter);
 
+  if (typeof learnState.sprintLimit !== "number") {
+    learnState.sprintLimit = 5;
+  }
+
   if (!Array.isArray(learnState.drillSessionQueue) || learnState.drillSessionQueue.length === 0) {
-    learnState.drillSessionQueue = buildDueDrillQueue(
+    const fullDue = buildDueDrillQueue(
       filteredCards.map((c) => c.id),
       progress.cards || {},
       today,
       learnState.includeUpcomingDrills
     );
+    learnState.drillSessionQueue =
+      learnState.sprintLimit > 0 ? fullDue.slice(0, learnState.sprintLimit) : fullDue;
     learnState.drillSessionTotal = learnState.drillSessionQueue.length;
     learnState.drillChosenOption = null;
     learnState.drillRevealed = false;
   }
 
-  // Kategorie-Filterleiste (rahmenlos, horizontal scrollbar am Handy)
+  // Kategorie- & Sprint-Filterleiste (rahmenlos, horizontal scrollbar am Handy)
   const filterRow = el("div", { class: "learn-filter-strip secondary-panel" }, [
+    el("button", {
+      type: "button",
+      class: `chip ${learnState.sprintLimit === 5 ? "is-active" : ""}`,
+      text: learnState.sprintLimit === 5 ? "5er-Sprint (3 Min.)" : "Alle fälligen",
+      onClick: () => {
+        learnState.sprintLimit = learnState.sprintLimit === 5 ? 0 : 5;
+        learnState.drillSessionQueue = null;
+        renderLearnView(container, ctx);
+      },
+    }),
     el("button", {
       type: "button",
       class: `chip ${catFilter === "ALL" ? "is-active" : ""}`,
@@ -756,6 +795,8 @@ function renderDrillsSection(container, ctx, progress) {
       learnState.drillChosenOption = null;
       learnState.drillRevealed = false;
       renderLearnView(container, ctx);
+      const nextCardEl = container.querySelector(".learn-drill-card");
+      if (nextCardEl) nextCardEl.scrollIntoView({ behavior: "smooth", block: "start" });
     };
 
     drillCardEl.appendChild(
@@ -768,7 +809,12 @@ function renderDrillsSection(container, ctx, progress) {
 
     drillCardEl.appendChild(
       el("div", { class: "sm2-rating-wrap" }, [
-        el("span", { class: "small muted", text: "Wie sicher saß diese Entscheidung? (SM-2 Intervall):" }),
+        el("span", {
+          class: "small muted",
+          text: isRight
+            ? "Wie sicher saß diese Entscheidung? (SM-2 Intervall):"
+            : "Antwort war nicht korrekt: Bitte ehrlich mit Nochmal oder Schwer wiederholen.",
+        }),
         el("div", { class: "sm2-rating-grid" }, [
           el("button", {
             type: "button",
@@ -786,12 +832,14 @@ function renderDrillsSection(container, ctx, progress) {
             type: "button",
             class: "btn btn-primary sm2-btn",
             text: "Gut (SM-2)",
+            disabled: !isRight,
             onClick: () => rateAndAdvance("good"),
           }),
           el("button", {
             type: "button",
             class: "btn btn-pos sm2-btn",
             text: "Leicht (4+ Tage)",
+            disabled: !isRight,
             onClick: () => rateAndAdvance("easy"),
           }),
         ]),

@@ -1908,7 +1908,15 @@ function renderBriefingView() {
 
   const archiveCards = archiveDays.map((d) => {
     const p = d.primary_briefing;
-    const s = d.session_summary;
+    const s = d.session_summary || {
+      trades_count: 0,
+      backtest_trades_count: 0,
+      wins: 0,
+      losses: 0,
+      total_net_r: null,
+      net_pnl_usd_cents: 0,
+      outcome_label: "Keine Session",
+    };
     const isSel = dayEntry && dayEntry.trading_date === d.trading_date;
     const lightCls = p.traffic_light === "GREEN" ? "pill-pos" : p.traffic_light === "RED" ? "pill-neg" : "pill-warn";
     const revLbl = p.review ? (ACCURACY_LABELS[p.review.accuracy] || p.review.accuracy) : "Offen";
@@ -2745,22 +2753,25 @@ function renderJournalView() {
   const analytics = state.analytics[mode];
   const disc = analytics ? analytics.discipline : null;
 
-  const modeSwitch = el(
-    "div",
-    { class: "segmented" },
-    ["LIVE-SIM", "BACKTEST", "LIVE"].map((m) =>
-      el("button", {
-        type: "button",
-        class: `seg-btn${mode === m ? " is-active" : ""}`,
-        "aria-pressed": String(mode === m),
-        text: m,
-        onClick: () => {
-          state.journalMode = m;
-          renderJournalView();
-        },
-      })
-    )
-  );
+  const standaloneOnly = isStandalonePwa();
+  const modeSwitch = standaloneOnly
+    ? el("span", { class: "pill pill-neutral", text: "Stufe-0 Handy-Journal (Backtest)" })
+    : el(
+        "div",
+        { class: "segmented" },
+        ["LIVE-SIM", "BACKTEST", "LIVE"].map((m) =>
+          el("button", {
+            type: "button",
+            class: `seg-btn${mode === m ? " is-active" : ""}`,
+            "aria-pressed": String(mode === m),
+            text: m,
+            onClick: () => {
+              state.journalMode = m;
+              renderJournalView();
+            },
+          })
+        )
+      );
 
   root.appendChild(
     el("div", { class: "view-header" }, [
@@ -3470,12 +3481,19 @@ function openCommandPalette() {
   const input = document.getElementById("cmd-search");
   const list = document.getElementById("cmd-list");
 
+  const standaloneOnly = isStandalonePwa();
   const commands = [
     { label: "Zu Briefing wechseln", hint: "1", run: () => setView("briefing") },
-    { label: "Zu Live-Sim Cockpit wechseln", hint: "2", run: () => setView("live") },
-    { label: "Zu Backtest-Studio wechseln", hint: "3", run: () => setView("backtest") },
+    ...(standaloneOnly
+      ? []
+      : [
+          { label: "Zu Live-Sim Cockpit wechseln", hint: "2", run: () => setView("live") },
+          { label: "Zu Backtest-Studio wechseln", hint: "3", run: () => setView("backtest") },
+        ]),
     { label: "Zu Journal wechseln", hint: "4", run: () => setView("journal") },
-    { label: "Zu Stufenplan & Rechner wechseln", hint: "5", run: () => setView("vault") },
+    ...(standaloneOnly
+      ? []
+      : [{ label: "Zu Stufenplan & Rechner wechseln", hint: "5", run: () => setView("vault") }]),
     { label: "Zu Lernen & SM-2 Drills wechseln", hint: "6", run: () => setView("learn") },
     { label: "Zu Replay-Trainer & Readiness wechseln", hint: "7", run: () => setView("replay") },
     { label: "Fokus-Filter umschalten", hint: "F", run: () => toggleFocusMode() },
@@ -3639,8 +3657,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     await refreshAll();
     if (isMobilePwa) {
-      setView("replay");
-      toast("Offline-Handy-Modus (Stufe 0): Replay, Lernen, Journal & Briefing bereit.", "ok");
+      const hasStartedTheory =
+        (state.learnProgress && (state.learnProgress.completed_modules || []).length > 0) ||
+        (state.readinessReport && state.readinessReport.blind_trade_count > 0);
+      setView(hasStartedTheory ? "replay" : "learn");
+      toast(
+        hasStartedTheory
+          ? "Offline-Handy-Modus (Stufe 0): Replay, Lernen, Journal & Briefing bereit."
+          : "Willkommen in Stufe 0: Starte mit Modul 01 im Lernpfad oder wechsle unten zu Replay.",
+        "ok"
+      );
     } else {
       await runAutoBriefingSync(true, false);
     }

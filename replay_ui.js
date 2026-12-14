@@ -1,11 +1,11 @@
-/* Edge (MNQ): Mobile-First Replay-Trainer (Touch-Canvas 15m/5m), 6-Gate-Readiness & 1-Klick-Sync (0 innerHTML) */
+/* Edge (MNQ): Mobile-First Replay-Trainer (Touch-Canvas 15m/5m, Crosshair, Offscreen-Levels), 6-Gate-Readiness & 1-Klick-Sync (0 innerHTML) */
 
 import {
   add5MinHHMM,
   aggregateBars15m,
   evaluateReplayTrade,
+  orderBlindSessionsDeterministic,
   previewReplayOrder,
-  priceToTicks,
 } from "./replay_engine.js";
 import {
   buildMobileSyncExportBundle,
@@ -23,6 +23,12 @@ const DIAG_LABELS = {
   COUNTER_VWAP: "Gegen VWAP (Note C)",
   IB_BREAK_CONFIRMED: "5m-IB-Close bestätigt",
   NO_IB_CLOSE: "Kein vorheriger 5m-IB-Close",
+  IB_RETEST_CONFIRMED: "IB-Retest bestätigt",
+  NO_IB_RETEST: "Kein Rücklauf an IB (Runaway)",
+  VWAP_PULLBACK_CONFIRMED: "VWAP-Pullback bestätigt",
+  NO_VWAP_PULLBACK: "Kein Rücklauf an VWAP",
+  CONFIRMATION_CANDLE_OK: "Bestätigungskerze OK",
+  NO_CONFIRMATION_CANDLE: "Keine Bestätigungskerze",
   STOP_IN_CORRIDOR: "Stop im Korridor (12..25 Pkt.)",
   STOP_EXCEEDS_MAX: "Stop > 25 Pkt. (Pflicht-SKIP, Note C)",
   STOP_TOO_TIGHT: "Stop < 12 Pkt. (zu eng)",
@@ -50,19 +56,55 @@ function findIbEndIndex(bars) {
   return idx >= 0 ? idx : Math.min(5, Math.max(0, (bars || []).length - 1));
 }
 
+function getChartBarsSlice(session, revealedCount, uiState) {
+  const revealed5m = (session.bars_5m || []).slice(0, Math.max(1, revealedCount));
+  const bars = uiState.timeframe === "15m" ? aggregateBars15m(revealed5m).bars15m : revealed5m;
+  const windowSize = uiState.zoomBars === 16 ? 16 : 36;
+  const maxPan = Math.max(0, bars.length - windowSize);
+  const pan = Math.max(0, Math.min(maxPan, uiState.panOffset || 0));
+  const end = bars.length - pan;
+  const start = Math.max(0, end - windowSize);
+  return { visible: bars.slice(start, end), total: bars.length, maxPan };
+}
+
+function formatOhlcLine(session, bar, activeIndex, totalVisible) {
+  if (!bar) return "Tippen oder ziehen auf dem Chart für exakte Kerzenwerte (OHLCV).";
+  const timeDe = etClockToBerlin(session.trading_date, bar.t);
+  const lvls = session.levels || {};
+  const parts = [
+    `${timeDe} Uhr`,
+    `O ${Number(bar.o).toFixed(0)}`,
+    `H ${Number(bar.h).toFixed(0)}`,
+    `L ${Number(bar.l).toFixed(0)}`,
+    `C ${Number(bar.c).toFixed(0)}`,
+  ];
+  if (bar.v != null) {
+    parts.push(`Vol ${Number(bar.v).toLocaleString("de-DE")}`);
+  }
+  if (lvls.ib_high != null) {
+    const diffIbh = Number(bar.c) - Number(lvls.ib_high);
+    const sign = diffIbh >= 0 ? "+" : "";
+    parts.push(`IBH ${sign}${diffIbh.toFixed(1).replace(".", ",")}`);
+  }
+  if (activeIndex != null && totalVisible) {
+    parts.push(`#${activeIndex + 1}/${totalVisible}`);
+  }
+  return parts.join(" · ");
+}
+
 /**
- * Zeichnet einen ruhigen, gestochen scharfen HiDPI-Canvas-Chart (15m Live-Aggregation oder 5m).
+ * Zeichnet einen interaktiven HiDPI-Canvas-Chart (15m/5m, Volumen, Offscreen-Hindernisse, Entry/Exit-Marker, Crosshair).
  */
-function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, activeResult) {
-  if (!canvas || !session) return;
+function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, activeResult, ohlcEl) {
+  if (!canvas || !session) return null;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const cssW = Math.max(300, canvas.clientWidth || 340);
-  const cssH = canvas.clientHeight || 270;
+  const cssW = Math.max(280, canvas.clientWidth || 340);
+  const cssH = Math.max(200, canvas.clientHeight || 270);
   canvas.width = Math.round(cssW * dpr);
   canvas.height = Math.round(cssH * dpr);
 
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx) return null;
   ctx.scale(dpr, dpr);
 
   const bg = getCssVar("--chart-bg", "#080A0F");
@@ -83,27 +125,25 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, cssW, cssH);
 
-  const revealed5m = (session.bars_5m || []).slice(0, Math.max(1, revealedCount));
-  let bars = revealed5m;
-  if (uiState.timeframe === "15m") {
-    bars = aggregateBars15m(revealed5m).bars15m;
-  }
-  // Zeige maximal die letzten 36 Kerzen fuer gute Daumen-Lesbarkeit am Handy
-  const visible = bars.slice(-36);
-  if (!visible.length) return;
+  const { visible } = getChartBarsSlice(session, revealedCount, uiState);
+  if (!visible.length) return null;
 
-  const padL = 10;
-  const padR = 58;
-  const padT = 14;
+  const padL = 8;
+  const padR = 56;
+  const padT = 18;
   const padB = 22;
   const plotW = cssW - padL - padR;
   const plotH = cssH - padT - padB;
+  const volBandH = Math.round(plotH * 0.16);
+  const candlePlotH = plotH - volBandH - 4;
   const usedLabelYs = [];
 
   const prices = [];
+  let maxVol = 0;
   for (const b of visible) {
     prices.push(Number(b.h), Number(b.l));
     if (uiState.overlays.vwap && b.vwap != null) prices.push(Number(b.vwap));
+    if (b.v != null && Number(b.v) > maxVol) maxVol = Number(b.v);
   }
   const lvls = session.levels || {};
   if (uiState.overlays.ib && lvls.ib_high != null && lvls.ib_low != null) {
@@ -122,11 +162,11 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
   minP -= span * 0.08;
   maxP += span * 0.08;
 
-  const yOf = (p) => padT + ((maxP - p) / (maxP - minP)) * plotH;
+  const yOf = (p) => padT + ((maxP - p) / (maxP - minP)) * candlePlotH;
   const stepX = plotW / Math.max(visible.length, 8);
-  const candleW = Math.max(3, Math.min(12, stepX * 0.64));
+  const candleW = Math.max(3, Math.min(14, stepX * 0.64));
 
-  // Horizontales Gitter (sanft gestrichelt) & Preis-Achse rechts
+  // Horizontales Gitter & Preis-Achse rechts
   ctx.font = "10px ui-monospace, Menlo, Consolas, monospace";
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
@@ -154,34 +194,59 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
   ctx.lineTo(axisX, cssH - padB);
   ctx.stroke();
 
-  // Initial Balance Box (09:30 bis 10:00 ET)
+  // Initial Balance Box
   if (uiState.overlays.ib && lvls.ib_high != null && lvls.ib_low != null) {
     const yH = yOf(Number(lvls.ib_high));
     const yL = yOf(Number(lvls.ib_low));
     ctx.fillStyle = ibFillCol;
     ctx.fillRect(padL, yH, plotW, Math.max(1, yL - yH));
-    drawHLine(ctx, yH, padL, cssW - padR, accCol, "IBH", [4, 3], usedLabelYs, padT, cssH - padB);
-    drawHLine(ctx, yL, padL, cssW - padR, accCol, "IBL", [4, 3], usedLabelYs, padT, cssH - padB);
+    drawHLine(ctx, yH, padL, cssW - padR, accCol, `IBH ${Number(lvls.ib_high).toFixed(0)}`, [4, 3], usedLabelYs, padT, padT + candlePlotH);
+    drawHLine(ctx, yL, padL, cssW - padR, accCol, `IBL ${Number(lvls.ib_low).toFixed(0)}`, [4, 3], usedLabelYs, padT, padT + candlePlotH);
   }
 
-  // Optionale Key-Levels (nur wenn im sichtbaren Preisfenster)
-  const drawOptionalLevel = (val, col, lbl, dash) => {
+  // Optionale Key-Levels + Offscreen-Hindernis-Erfassung (Loesung der 1,5-R-Falle)
+  const offscreenAbove = [];
+  const offscreenBelow = [];
+  const lastBar = visible[visible.length - 1];
+  const refPrice = previewOrder ? Number(previewOrder.entry_price) : lastBar ? Number(lastBar.c) : null;
+
+  const inspectOrDrawLevel = (val, col, lbl, dash, isEnabled) => {
     if (val == null) return;
     const num = Number(val);
-    if (num < minP || num > maxP) return;
-    drawHLine(ctx, yOf(num), padL, cssW - padR, col, lbl, dash, usedLabelYs, padT, cssH - padB);
+    if (num >= minP && num <= maxP) {
+      if (isEnabled) {
+        drawHLine(ctx, yOf(num), padL, cssW - padR, col, `${lbl} ${num.toFixed(0)}`, dash, usedLabelYs, padT, padT + candlePlotH);
+      }
+      return;
+    }
+    if (refPrice !== null && (isEnabled || Boolean(previewOrder))) {
+      const dist = Math.abs(num - refPrice);
+      if (num > maxP) offscreenAbove.push({ lbl, price: num, dist, col });
+      else if (num < minP) offscreenBelow.push({ lbl, price: num, dist, col });
+    }
   };
-  if (uiState.overlays.eu) {
-    drawOptionalLevel(lvls.eu_high, warnCol, "EUH", [2, 3]);
-    drawOptionalLevel(lvls.eu_low, warnCol, "EUL", [2, 3]);
-  }
-  if (uiState.overlays.asia) {
-    drawOptionalLevel(lvls.asia_high, asiaCol, "AsiaH", [2, 4]);
-    drawOptionalLevel(lvls.asia_low, asiaCol, "AsiaL", [2, 4]);
-  }
-  if (uiState.overlays.pdhl) {
-    drawOptionalLevel(lvls.pdh, pdhlCol, "PDH", [6, 3]);
-    drawOptionalLevel(lvls.pdl, pdhlCol, "PDL", [6, 3]);
+
+  inspectOrDrawLevel(lvls.eu_high, warnCol, "EUH", [2, 3], Boolean(uiState.overlays.eu));
+  inspectOrDrawLevel(lvls.eu_low, warnCol, "EUL", [2, 3], Boolean(uiState.overlays.eu));
+  inspectOrDrawLevel(lvls.asia_high, asiaCol, "AsiaH", [2, 4], Boolean(uiState.overlays.asia));
+  inspectOrDrawLevel(lvls.asia_low, asiaCol, "AsiaL", [2, 4], Boolean(uiState.overlays.asia));
+  inspectOrDrawLevel(lvls.pdh, pdhlCol, "PDH", [6, 3], Boolean(uiState.overlays.pdhl));
+  inspectOrDrawLevel(lvls.pdl, pdhlCol, "PDL", [6, 3], Boolean(uiState.overlays.pdhl));
+
+  // Volumen-Histogramm am unteren Rand
+  if (maxVol > 0) {
+    const volBaseY = cssH - padB;
+    ctx.save();
+    visible.forEach((b, i) => {
+      const v = Number(b.v || 0);
+      if (v <= 0) return;
+      const cx = padL + i * stepX + stepX / 2;
+      const vh = Math.max(2, (v / maxVol) * volBandH);
+      const bull = Number(b.c) >= Number(b.o);
+      ctx.fillStyle = bull ? "rgba(34,197,139,0.22)" : "rgba(239,91,103,0.22)";
+      ctx.fillRect(cx - candleW / 2, volBaseY - vh, candleW, vh);
+    });
+    ctx.restore();
   }
 
   // Session-VWAP Linie
@@ -199,7 +264,7 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
     ctx.stroke();
   }
 
-  // Kerzen
+  // Kerzen + Zeitachse
   visible.forEach((b, i) => {
     const cx = padL + i * stepX + stepX / 2;
     const o = Number(b.o);
@@ -222,10 +287,11 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
     ctx.fillStyle = col;
     ctx.fillRect(cx - candleW / 2, topY, candleW, Math.max(2, botY - topY));
 
-    // Zeit-Beschriftungen unten alle ~6 Kerzen (stets in deutscher Europa-Uhrzeit, Rand-Labels innen ausgerichtet)
-    if (i === 0 || i === visible.length - 1 || i % 6 === 0) {
+    const timeStep = visible.length <= 16 ? 4 : 6;
+    if (i === 0 || i === visible.length - 1 || i % timeStep === 0) {
       const timeLabelDe = etClockToBerlin(session.trading_date, b.t);
       ctx.fillStyle = txtCol;
+      ctx.font = "10px ui-monospace, Menlo, Consolas, monospace";
       if (i === 0) {
         ctx.textAlign = "left";
         ctx.fillText(timeLabelDe, padL, cssH - 8);
@@ -239,21 +305,100 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
     }
   });
 
+  // Entry- & Exit-Zeitachsen-Marker nach Aufloesung
+  if (activeResult && uiState.timeframe === "5m") {
+    const entryBarT = activeResult.entry_bar_t;
+    const exitMinus5 = (() => {
+      if (!activeResult.exit_bar_time_et) return null;
+      const [hh, mm] = activeResult.exit_bar_time_et.split(":").map(Number);
+      const tot = hh * 60 + mm - 5;
+      return `${String(Math.floor(tot / 60)).padStart(2, "0")}:${String(tot % 60).padStart(2, "0")}`;
+    })();
+    const drawMarker = (barIdx, tag, color) => {
+      if (barIdx < 0) return;
+      const cx = padL + barIdx * stepX + stepX / 2;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo(cx, padT);
+      ctx.lineTo(cx, cssH - padB);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = color;
+      ctx.font = "bold 9px ui-monospace, Menlo, Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(tag, cx, padT + 8);
+      ctx.restore();
+    };
+    drawMarker(visible.findIndex((b) => b.t === entryBarT), "IN", accCol);
+    if (exitMinus5) {
+      drawMarker(
+        visible.findIndex((b) => b.t === exitMinus5),
+        activeResult.exit_reason === "TP" ? "TP" : activeResult.exit_reason === "SL" ? "SL" : "TS",
+        activeResult.exit_reason === "TP" ? posCol : activeResult.exit_reason === "SL" ? negCol : warnCol
+      );
+    }
+  }
+
+  // Offscreen-Hindernis-Pille oben/unten (schuetzt vor unsichtbaren Waenden < 1,5 R)
+  const stopPtsPreview = previewOrder ? Number(previewOrder.stop_points) : null;
+  const drawOffscreenPill = (items, isTop) => {
+    if (!items.length) return;
+    items.sort((a, b) => a.dist - b.dist);
+    const nearest = items[0];
+    let text = `${isTop ? "▲" : "▼"} ${nearest.lbl} ${nearest.price.toFixed(0)} (+${nearest.dist.toFixed(0)} Pkt.)`;
+    let pillBg = getCssVar("--bg-elevated", "#141A24");
+    let pillBorder = nearest.col;
+    let pillText = nearest.col;
+    if (stopPtsPreview && stopPtsPreview > 0) {
+      const rDist = nearest.dist / stopPtsPreview;
+      const isDanger =
+        rDist < 1.5 &&
+        ((isTop && previewOrder.direction === "LONG") || (!isTop && previewOrder.direction === "SHORT"));
+      text = `${isTop ? "▲" : "▼"} ${nearest.lbl} ${nearest.price.toFixed(0)} (${rDist.toFixed(1).replace(".", ",")} R${isDanger ? " < 1,5 R!" : ""})`;
+      if (isDanger) {
+        pillBg = "rgba(229, 160, 53, 0.22)";
+        pillBorder = warnCol;
+        pillText = warnCol;
+      }
+    }
+    ctx.save();
+    ctx.font = "bold 9.5px ui-monospace, Menlo, Consolas, monospace";
+    const tw = ctx.measureText(text).width;
+    const pw = Math.min(plotW - 8, tw + 14);
+    const ph = 16;
+    const px = cssW - padR - pw - 4;
+    const py = isTop ? 2 : padT + candlePlotH - ph - 2;
+    ctx.fillStyle = pillBg;
+    ctx.strokeStyle = pillBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(px, py, pw, ph, 4);
+    else ctx.rect(px, py, pw, ph);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = pillText;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, px + pw / 2, py + ph / 2 + 0.5);
+    ctx.restore();
+  };
+  drawOffscreenPill(offscreenAbove, true);
+  drawOffscreenPill(offscreenBelow, false);
+
   // Aktueller Schlusskurs-Marker rechts auf der Preis-Achse
-  const lastBar = visible[visible.length - 1];
   if (lastBar) {
     const lastClose = Number(lastBar.c);
     const lastBull = lastClose >= Number(lastBar.o);
-    const lastY = Math.max(padT + 8, Math.min(cssH - padB - 8, yOf(lastClose)));
+    const lastY = Math.max(padT + 8, Math.min(padT + candlePlotH - 8, yOf(lastClose)));
     const tagH = 16;
     const tagW = padR - 4;
     ctx.fillStyle = lastBull ? posCol : negCol;
     ctx.beginPath();
-    if (ctx.roundRect) {
-      ctx.roundRect(cssW - padR + 2, lastY - tagH / 2, tagW, tagH, 4);
-    } else {
-      ctx.rect(cssW - padR + 2, lastY - tagH / 2, tagW, tagH);
-    }
+    if (ctx.roundRect) ctx.roundRect(cssW - padR + 2, lastY - tagH / 2, tagW, tagH, 4);
+    else ctx.rect(cssW - padR + 2, lastY - tagH / 2, tagW, tagH);
     ctx.fill();
     ctx.fillStyle = "#FFFFFF";
     ctx.font = "bold 9.5px ui-monospace, Menlo, Consolas, monospace";
@@ -262,13 +407,42 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
     ctx.fillText(lastClose.toFixed(0), cssW - 5, lastY + 0.5);
   }
 
-  // Order-Vorschau oder Ergebnis-Linien (Entry, SL, TP)
+  // Order-Vorschau oder Ergebnis-Linien (Entry, SL, TP mit exaktem Preiswert)
   const orderLines = activeResult || previewOrder;
   if (orderLines) {
-    drawHLine(ctx, yOf(Number(orderLines.entry_price)), padL, cssW - padR, accCol, "Entry", [], usedLabelYs, padT, cssH - padB);
-    drawHLine(ctx, yOf(Number(orderLines.stop_price)), padL, cssW - padR, negCol, "SL", [3, 3], usedLabelYs, padT, cssH - padB);
-    drawHLine(ctx, yOf(Number(orderLines.tp_price)), padL, cssW - padR, posCol, "TP", [3, 3], usedLabelYs, padT, cssH - padB);
+    drawHLine(ctx, yOf(Number(orderLines.entry_price)), padL, cssW - padR, accCol, `Entry ${Number(orderLines.entry_price).toFixed(0)}`, [], usedLabelYs, padT, padT + candlePlotH);
+    drawHLine(ctx, yOf(Number(orderLines.stop_price)), padL, cssW - padR, negCol, `SL ${Number(orderLines.stop_price).toFixed(0)}`, [3, 3], usedLabelYs, padT, padT + candlePlotH);
+    drawHLine(ctx, yOf(Number(orderLines.tp_price)), padL, cssW - padR, posCol, `TP ${Number(orderLines.tp_price).toFixed(0)}`, [3, 3], usedLabelYs, padT, padT + candlePlotH);
   }
+
+  // Aktiver Tap-/Drag-Crosshair
+  if (typeof uiState.crosshairIdx === "number" && visible[uiState.crosshairIdx]) {
+    const idx = uiState.crosshairIdx;
+    const cb = visible[idx];
+    const cx = Math.round(padL + idx * stepX + stepX / 2) + 0.5;
+    const cy = Math.round(yOf(Number(cb.c))) + 0.5;
+    ctx.save();
+    ctx.strokeStyle = accCol;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(cx, padT);
+    ctx.lineTo(cx, cssH - padB);
+    ctx.moveTo(padL, cy);
+    ctx.lineTo(cssW - padR, cy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = accCol;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    if (ohlcEl) ohlcEl.textContent = formatOhlcLine(session, cb, idx, visible.length);
+  } else if (ohlcEl && lastBar) {
+    ohlcEl.textContent = formatOhlcLine(session, lastBar, null, visible.length);
+  }
+
+  return { padL, stepX, count: visible.length };
 }
 
 function drawHLine(ctx, y, x1, x2, color, label, dash, usedLabelYs, minY, maxY) {
@@ -285,7 +459,7 @@ function drawHLine(ctx, y, x1, x2, color, label, dash, usedLabelYs, minY, maxY) 
   ctx.font = "9.5px ui-monospace, Menlo, Consolas, monospace";
   ctx.textAlign = "left";
   ctx.textBaseline = "bottom";
-  let labelY = Math.max((minY || 12) + 10, y - 2);
+  let labelY = Math.max((minY || 14) + 10, y - 2);
   if (Array.isArray(usedLabelYs)) {
     const minGap = 11;
     let tries = 0;
@@ -294,7 +468,7 @@ function drawHLine(ctx, y, x1, x2, color, label, dash, usedLabelYs, minY, maxY) 
       tries += 1;
     }
     if (maxY && labelY > maxY - 2) {
-      labelY = Math.max((minY || 12) + 10, y - 2 - minGap);
+      labelY = Math.max((minY || 14) + 10, y - 2 - minGap);
     }
     usedLabelYs.push(labelY);
   }
@@ -308,13 +482,27 @@ export function renderReplayView(container, ctx) {
 
   const pack = getPack();
   const sessions = (pack && pack.sessions) || [];
+  const blindOrderedSessions = orderBlindSessionsDeterministic(sessions);
   const progress = getProgress();
   const readiness = getReadiness();
   const cfg = getConfig() || {};
   const completedBlind = new Set((progress && progress.completed_blind_sessions) || []);
+  if (!(replayState.coachPreviewed instanceof Set)) {
+    replayState.coachPreviewed = new Set();
+  }
+  if (!replayState.targetRr) {
+    replayState.targetRr = cfg.default_replay_rr || "2.0";
+  }
 
-  // Kopf & 3 Sub-Tabs
-  const hero = el("section", { class: "card learn-hero-card" }, [
+  const pickNextBlindSession = () => {
+    const cleanNext = blindOrderedSessions.find(
+      (s) => !completedBlind.has(s.session_id) && !replayState.coachPreviewed.has(s.session_id)
+    );
+    return cleanNext || blindOrderedSessions.find((s) => !completedBlind.has(s.session_id)) || blindOrderedSessions[0];
+  };
+
+  // Kopf & 3 Sub-Tabs (im Fokus-Modus automatisch ausgeblendet via .secondary-panel)
+  const hero = el("section", { class: "card learn-hero-card secondary-panel" }, [
     el("div", { class: "card-head replay-mobile-hide" }, [
       el("div", {}, [
         el("span", {
@@ -394,14 +582,23 @@ export function renderReplayView(container, ctx) {
     return;
   }
 
-  // Aktive Session auswaehlen (im Blind-Modus automatisch erste ungespielte)
+  // Aktive Session auswaehlen (im Blind-Modus deterministisch quer ueber alle Monate gemischt)
   let session = sessions.find((s) => s.session_id === replayState.sessionId);
-  if (!session || (replayState.mode === "BLIND" && completedBlind.has(session.session_id) && !replayState.lastResult)) {
-    const nextOpen = sessions.find((s) => !completedBlind.has(s.session_id)) || sessions[0];
-    session = nextOpen;
+  if (
+    !session ||
+    (replayState.mode === "BLIND" &&
+      completedBlind.has(session.session_id) &&
+      !replayState.lastResult &&
+      !replayState.pendingNoTrade)
+  ) {
+    session = replayState.mode === "BLIND" ? pickNextBlindSession() : sessions[sessions.length - 1];
     replayState.sessionId = session.session_id;
     replayState.orderDirection = null;
     replayState.lastResult = null;
+    replayState.pendingNoTrade = false;
+    replayState.noTradeRevealed = false;
+    replayState.crosshairIdx = null;
+    replayState.panOffset = 0;
     const savedIdx =
       replayState.mode === "BLIND" &&
       progress &&
@@ -418,13 +615,27 @@ export function renderReplayView(container, ctx) {
   if (replayState.revealedIndex >= bars.length) replayState.revealedIndex = bars.length - 1;
 
   const isBlind = replayState.mode === "BLIND";
+  if (!isBlind && !completedBlind.has(session.session_id)) {
+    replayState.coachPreviewed.add(session.session_id);
+  }
   const isLocked = isBlind && completedBlind.has(session.session_id);
   const sessionWin = getBerlinSessionWindows(session.trading_date);
   const currentBar = bars[replayState.revealedIndex];
   const currentCloseEt = currentBar ? add5MinHHMM(currentBar.t) : "10:00";
   const currentCloseDe = etClockToBerlinWithTz(session.trading_date, currentCloseEt);
   const canPlaceOrder =
-    !isLocked && !replayState.lastResult && currentBar && currentBar.t >= "10:00" && currentBar.t <= "11:35";
+    !isLocked &&
+    !replayState.lastResult &&
+    !replayState.pendingNoTrade &&
+    currentBar &&
+    currentBar.t >= "10:00" &&
+    currentBar.t <= "11:35";
+
+  // Coach-Auswahl: bereits gespielte Blind-Sessions + letzte 15 Tage als Uebungsblock zuerst
+  const coachPool = sessions.filter(
+    (s, idx) => completedBlind.has(s.session_id) || idx >= Math.max(0, sessions.length - 15)
+  );
+  const coachOptions = coachPool.length ? coachPool : sessions;
 
   // Modus-Umschalter & Session-Kopf
   const modeCard = el("section", { class: "card replay-header-card" }, [
@@ -438,6 +649,13 @@ export function renderReplayView(container, ctx) {
             replayState.mode = "COACH";
             replayState.orderDirection = null;
             replayState.lastResult = null;
+            replayState.pendingNoTrade = false;
+            replayState.noTradeRevealed = false;
+            replayState.crosshairIdx = null;
+            replayState.panOffset = 0;
+            const coachDefault = coachOptions[coachOptions.length - 1] || sessions[sessions.length - 1];
+            replayState.sessionId = coachDefault.session_id;
+            replayState.revealedIndex = findIbEndIndex(coachDefault.bars_5m);
             renderReplayView(container, ctx);
           },
         }),
@@ -449,7 +667,11 @@ export function renderReplayView(container, ctx) {
             replayState.mode = "BLIND";
             replayState.orderDirection = null;
             replayState.lastResult = null;
-            const nextOpen = sessions.find((s) => !completedBlind.has(s.session_id)) || sessions[0];
+            replayState.pendingNoTrade = false;
+            replayState.noTradeRevealed = false;
+            replayState.crosshairIdx = null;
+            replayState.panOffset = 0;
+            const nextOpen = pickNextBlindSession();
             replayState.sessionId = nextOpen.session_id;
             const savedIdx =
               progress &&
@@ -466,21 +688,25 @@ export function renderReplayView(container, ctx) {
             "select",
             {
               class: "replay-session-select",
-              "aria-label": "Historischen Handelstag wählen",
+              "aria-label": "Übungstag wählen (ungespielte Blind-Sessions geschützt)",
               onChange: (e) => {
                 replayState.sessionId = e.target.value;
                 const chosen = sessions.find((s) => s.session_id === replayState.sessionId) || sessions[0];
                 replayState.revealedIndex = findIbEndIndex(chosen.bars_5m);
                 replayState.orderDirection = null;
                 replayState.lastResult = null;
+                replayState.pendingNoTrade = false;
+                replayState.noTradeRevealed = false;
+                replayState.crosshairIdx = null;
+                replayState.panOffset = 0;
                 renderReplayView(container, ctx);
               },
             },
-            sessions.map((s) =>
+            coachOptions.map((s) =>
               el("option", {
                 value: s.session_id,
                 selected: s.session_id === session.session_id,
-                text: `${s.trading_date} (${s.traffic_light})`,
+                text: `${s.trading_date} (${s.traffic_light})${completedBlind.has(s.session_id) ? " · Review" : " · Übung"}`,
               })
             )
           )
@@ -489,8 +715,8 @@ export function renderReplayView(container, ctx) {
             text: `${session.blind_label} · ${completedBlind.size}/${sessions.length} gelöst`,
           }),
     ]),
-    // Pre-Market-Kontext-Streifen
-    el("div", { class: "replay-meta-strip" }, [
+    // Pre-Market-Kontext-Streifen (im Fokus-Modus einklappbar via .secondary-panel)
+    el("div", { class: "replay-meta-strip secondary-panel" }, [
       el("span", {
         class: `badge ${
           session.traffic_light === "GREEN"
@@ -513,7 +739,10 @@ export function renderReplayView(container, ctx) {
         ? el("span", { class: "tag-chip tabular", text: `ATR: ${session.atr_consumed_pct}\u00A0%` })
         : null,
       session.atr5m_at_open_points
-        ? el("span", { class: "tag-chip tabular", text: `5m-ATR: ${session.atr5m_at_open_points}` })
+        ? el("span", {
+            class: `tag-chip tabular${Number(session.atr5m_at_open_points) > 25 ? " warn" : ""}`,
+            text: `5m-ATR: ${session.atr5m_at_open_points}`,
+          })
         : null,
       (session.news_events || []).length
         ? el("span", {
@@ -537,7 +766,7 @@ export function renderReplayView(container, ctx) {
           entry_bar_index: replayState.revealedIndex,
           stop_buffer_points: replayState.stopBuffer,
           stop_anchor: replayState.stopAnchor,
-          target_rr: cfg.default_replay_rr || "2.0",
+          target_rr: replayState.targetRr || cfg.default_replay_rr || "2.0",
           contracts: 1,
         },
         cfg
@@ -547,11 +776,15 @@ export function renderReplayView(container, ctx) {
     }
   }
 
-  // Chart-Karte mit 15m/5m-Toggle & Fokus-Filter
+  // Chart-Karte mit 15m/5m, 16K/36K Zoom, Levels-Toggle & OHLCV-Crosshair-Leiste
   const aggInfo = aggregateBars15m(bars.slice(0, replayState.revealedIndex + 1));
   const chartCanvas = el("canvas", {
     class: "replay-canvas",
-    "aria-label": "Historischer MNQ Kerzenchart",
+    "aria-label": "Historischer MNQ Kerzenchart (antippen oder ziehen für OHLCV-Werte)",
+  });
+  const ohlcLineEl = el("div", {
+    class: "replay-ohlc-bar mono",
+    text: formatOhlcLine(session, currentBar, null, null),
   });
 
   const overlayDefs = [
@@ -566,6 +799,20 @@ export function renderReplayView(container, ctx) {
     replayState.showOverlays = window.innerWidth > 640;
   }
   const activeOverlayCount = overlayDefs.filter(([key]) => Boolean(replayState.overlays[key])).length;
+  const showFullSession = Boolean(replayState.lastResult) || Boolean(replayState.noTradeRevealed);
+  const showCount = showFullSession ? bars.length : replayState.revealedIndex + 1;
+
+  const redrawCanvasNow = () => {
+    return drawReplayChart(
+      chartCanvas,
+      session,
+      showCount,
+      replayState,
+      previewOrder,
+      replayState.lastResult,
+      ohlcLineEl
+    );
+  };
 
   const chartCard = el("section", { class: "card replay-chart-card" }, [
     el("div", { class: "replay-chart-toolbar" }, [
@@ -576,18 +823,22 @@ export function renderReplayView(container, ctx) {
           text:
             replayState.timeframe === "15m" && aggInfo.partialCount < 3
               ? `15m (${aggInfo.partialCount}/3)`
-              : "15m Struktur",
+              : "15m",
           onClick: () => {
             replayState.timeframe = "15m";
+            replayState.crosshairIdx = null;
+            replayState.panOffset = 0;
             renderReplayView(container, ctx);
           },
         }),
         el("button", {
           type: "button",
           class: `seg-btn ${replayState.timeframe === "5m" ? "is-active" : ""}`,
-          text: "5m Einstieg",
+          text: "5m",
           onClick: () => {
             replayState.timeframe = "5m";
+            replayState.crosshairIdx = null;
+            replayState.panOffset = 0;
             renderReplayView(container, ctx);
           },
         }),
@@ -595,7 +846,18 @@ export function renderReplayView(container, ctx) {
       el("div", { class: "replay-toolbar-right" }, [
         el("span", {
           class: "mono small replay-clock-badge",
-          text: `${currentCloseDe}${sessionWin.is_dst_mismatch ? " · DST -1 Std." : ""} · ${currentBar ? currentBar.c : ""}`,
+          text: `${currentCloseDe}${sessionWin.is_dst_mismatch ? " · DST" : ""}`,
+        }),
+        el("button", {
+          type: "button",
+          class: `btn btn-sm btn-nowrap${replayState.zoomBars === 16 ? " btn-accent-outline" : ""}`,
+          text: replayState.zoomBars === 16 ? "Zoom 16K" : "Zoom 36K",
+          onClick: () => {
+            replayState.zoomBars = replayState.zoomBars === 16 ? 36 : 16;
+            replayState.panOffset = 0;
+            replayState.crosshairIdx = null;
+            renderReplayView(container, ctx);
+          },
         }),
         el("button", {
           type: "button",
@@ -618,14 +880,16 @@ export function renderReplayView(container, ctx) {
               type: "button",
               class: `chip small-chip ${replayState.overlays[key] ? "is-active" : ""}`,
               text: lbl,
-              onClick: () => {
+              onClick: (ev) => {
                 replayState.overlays[key] = !replayState.overlays[key];
-                renderReplayView(container, ctx);
+                ev.currentTarget.classList.toggle("is-active", Boolean(replayState.overlays[key]));
+                redrawCanvasNow();
               },
             })
           )
         )
       : null,
+    ohlcLineEl,
     el("div", { class: "replay-canvas-wrap" }, [chartCanvas]),
   ]);
 
@@ -636,11 +900,13 @@ export function renderReplayView(container, ctx) {
       type: "button",
       class: "btn btn-primary thumb-btn",
       text: atEnd ? `${sessionWin.time_stop} ${sessionWin.tz_label} erreicht` : "+1 Kerze (5m)",
-      disabled: atEnd || Boolean(replayState.lastResult) || isLocked,
+      disabled: atEnd || Boolean(replayState.lastResult) || Boolean(replayState.pendingNoTrade) || isLocked,
       onClick: async () => {
         if (replayState.revealedIndex < bars.length - 1) {
           replayState.revealedIndex += 1;
           replayState.orderDirection = null;
+          replayState.crosshairIdx = null;
+          replayState.panOffset = 0;
           if (isBlind && progress) {
             const nextProg = {
               ...progress,
@@ -663,7 +929,12 @@ export function renderReplayView(container, ctx) {
       disabled: !canPlaceOrder,
       onClick: () => {
         replayState.orderDirection = replayState.orderDirection === "LONG" ? null : "LONG";
+        replayState.pendingNoTrade = false;
         renderReplayView(container, ctx);
+        if (replayState.orderDirection) {
+          const orderCard = container.querySelector(".replay-order-card");
+          if (orderCard) orderCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
       },
     }),
     el("button", {
@@ -673,38 +944,27 @@ export function renderReplayView(container, ctx) {
       disabled: !canPlaceOrder,
       onClick: () => {
         replayState.orderDirection = replayState.orderDirection === "SHORT" ? null : "SHORT";
+        replayState.pendingNoTrade = false;
         renderReplayView(container, ctx);
+        if (replayState.orderDirection) {
+          const orderCard = container.querySelector(".replay-order-card");
+          if (orderCard) orderCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
       },
     }),
     el("button", {
       type: "button",
-      class: "btn btn-secondary thumb-btn",
+      class: `btn ${replayState.pendingNoTrade ? "btn-accent-outline" : "btn-secondary"} thumb-btn`,
       text: "No-Trade",
-      disabled: Boolean(replayState.lastResult) || isLocked,
-      onClick: async () => {
-        try {
-          const revs = (readiness && readiness.revisions) || { journal: 0, learn_progress: 0 };
-          await apiFetch("/api/replay/commit-daylog", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              session_id: session.session_id,
-              replay_mode: replayState.mode,
-              entry_type: "NO_TRADE",
-              if_revision_journal: revs.journal || 0,
-              if_revision_learn: revs.learn_progress || 0,
-              emotion_chips: Array.from(replayState.selectedChips),
-              notes: replayState.noteDraft || "Bewusster No-Trade im Replay.",
-            }),
-          });
-          toast("Bewusster No-Trade als Disziplin-Sieg gespeichert (+1 Streak)!", "ok");
-          replayState.noteDraft = "";
-          replayState.orderDirection = null;
-          replayState.sessionId = null;
-          await refreshReplayData();
-          renderReplayView(container, ctx);
-        } catch (err) {
-          toast(`No-Trade fehlgeschlagen: ${err.message}`, "err");
+      disabled: Boolean(replayState.lastResult) || Boolean(replayState.noTradeRevealed) || isLocked,
+      onClick: () => {
+        replayState.pendingNoTrade = !replayState.pendingNoTrade;
+        replayState.noTradeRevealed = false;
+        replayState.orderDirection = null;
+        renderReplayView(container, ctx);
+        if (replayState.pendingNoTrade) {
+          const ntCard = container.querySelector(".replay-notrade-card");
+          if (ntCard) ntCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
         }
       },
     }),
@@ -712,14 +972,250 @@ export function renderReplayView(container, ctx) {
   chartCard.appendChild(controlsRow);
   container.appendChild(chartCard);
 
-  // Zeichne Canvas nach Layout-Pass
-  requestAnimationFrame(() => {
-    const showIdx = replayState.lastResult ? bars.length : replayState.revealedIndex + 1;
-    drawReplayChart(chartCanvas, session, showIdx, replayState, previewOrder, replayState.lastResult);
+  // Canvas-Rendering, Touch-Crosshair & ResizeObserver fuer Querformat
+  let layoutMeta = null;
+  let dragging = false;
+  const updateCrosshairFromClientX = (clientX) => {
+    if (!layoutMeta || layoutMeta.count <= 0) return;
+    const rect = chartCanvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const rawIdx = Math.floor((x - layoutMeta.padL) / layoutMeta.stepX);
+    const clamped = Math.max(0, Math.min(layoutMeta.count - 1, rawIdx));
+    if (replayState.crosshairIdx !== clamped) {
+      replayState.crosshairIdx = clamped;
+      layoutMeta = redrawCanvasNow();
+    }
+  };
+  chartCanvas.addEventListener("pointerdown", (ev) => {
+    dragging = true;
+    updateCrosshairFromClientX(ev.clientX);
+  });
+  chartCanvas.addEventListener("pointermove", (ev) => {
+    if (!dragging && ev.pointerType === "touch") return;
+    if (dragging || ev.pointerType === "mouse") {
+      updateCrosshairFromClientX(ev.clientX);
+    }
+  });
+  chartCanvas.addEventListener("pointerup", () => {
+    dragging = false;
+  });
+  chartCanvas.addEventListener("pointerleave", () => {
+    dragging = false;
+    if (replayState.crosshairIdx !== null) {
+      replayState.crosshairIdx = null;
+      layoutMeta = redrawCanvasNow();
+    }
   });
 
+  requestAnimationFrame(() => {
+    layoutMeta = redrawCanvasNow();
+  });
+  if (typeof ResizeObserver === "function") {
+    const ro = new ResizeObserver(() => {
+      if (!document.body.contains(chartCanvas)) {
+        ro.disconnect();
+        return;
+      }
+      layoutMeta = redrawCanvasNow();
+    });
+    ro.observe(chartCanvas);
+  }
+
+  // Sicherer No-Trade-Dialog mit Aufloesung & ehrlicher Unterscheidung No-Trade vs. Verpasstes Setup
+  if (replayState.pendingNoTrade && !replayState.lastResult) {
+    const isEarlyNoTrade = currentBar && currentBar.t < "10:45" && session.traffic_light !== "RED";
+    const noteInputNt = el("input", {
+      type: "text",
+      class: "learn-search-input",
+      placeholder: "Kurze Begründung (z. B. kein Retest, Stop > 25 Pkt., Rote Ampel) ...",
+      value: replayState.noteDraft || "",
+      onInput: (e) => {
+        replayState.noteDraft = e.target.value;
+      },
+    });
+
+    const commitReplayDayLog = async (entryType) => {
+      try {
+        const fresh = await apiFetch("/api/readiness");
+        const revs = (fresh && fresh.revisions) || (readiness && readiness.revisions) || { journal: 0, learn_progress: 0 };
+        await apiFetch("/api/replay/commit-daylog", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: session.session_id,
+            replay_mode: replayState.mode,
+            entry_type: entryType,
+            if_revision_journal: revs.journal || 0,
+            if_revision_learn: revs.learn_progress || 0,
+            emotion_chips: Array.from(replayState.selectedChips),
+            market_day_chip: replayState.selectedMarketDayChip || null,
+            notes:
+              (replayState.noteDraft || "").trim() ||
+              (entryType === "NO_TRADE"
+                ? "Bewusster No-Trade nach Session-Prüfung."
+                : "Setup im Rückblick übersehen (Verpasstes Setup)."),
+          }),
+        });
+        toast(
+          entryType === "NO_TRADE"
+            ? "Bewusster No-Trade als Disziplin-Sieg gespeichert (+1 Streak)!"
+            : "Als Verpasstes Setup gespeichert (ehrlich, neutral zur Streak).",
+          "ok"
+        );
+        replayState.noteDraft = "";
+        replayState.selectedChips = new Set();
+        replayState.selectedMarketDayChip = null;
+        replayState.pendingNoTrade = false;
+        replayState.noTradeRevealed = false;
+        replayState.sessionId = null;
+        replayState.crosshairIdx = null;
+        await refreshReplayData();
+        renderReplayView(container, ctx);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } catch (err) {
+        toast(`Speichern fehlgeschlagen: ${err.message}`, "err");
+      }
+    };
+
+    const ntChildren = [
+      el("div", { class: "card-head" }, [
+        el("div", {}, [
+          el("span", {
+            class: "eyebrow",
+            text: replayState.noTradeRevealed
+              ? `Auflösung · Echter Handelstag ${session.trading_date}`
+              : "No-Trade Sicherheits-Check",
+          }),
+          el("h2", {
+            text: replayState.noTradeRevealed
+              ? "Rückblick prüfen: War No-Trade die richtige Entscheidung?"
+              : "Session ohne Trade abschließen?",
+          }),
+        ]),
+        el("button", {
+          type: "button",
+          class: "btn btn-sm btn-secondary",
+          text: "Zurück",
+          disabled: Boolean(replayState.noTradeRevealed),
+          onClick: () => {
+            replayState.pendingNoTrade = false;
+            renderReplayView(container, ctx);
+          },
+        }),
+      ]),
+    ];
+
+    if (!replayState.noTradeRevealed) {
+      if (isEarlyNoTrade) {
+        ntChildren.push(
+          el("p", {
+            class: "warn small",
+            text: "Du bist noch früh im Handelsfenster (vor 16:45 MEZ) und die Ampel ist nicht Rot. Klicke nur auf Auflösen, wenn du den Tag wirklich bewusst auslässt.",
+          })
+        );
+      } else {
+        ntChildren.push(
+          el("p", {
+            class: "small muted",
+            text: "Nach Bestätigung werden alle Kerzen bis zum Zeit-Stop aufgedeckt, damit du ehrlich prüfen kannst, ob du richtig gewartet oder ein A+ Setup übersehen hast.",
+          })
+        );
+      }
+      ntChildren.push(
+        el("div", { class: "learn-actions-row" }, [
+          el("button", {
+            type: "button",
+            class: "btn btn-primary",
+            text: "Chart bis Ende aufdecken & ehrlich bewerten",
+            onClick: async () => {
+              // Blind-Integritaet: Vor dem Aufdecken der Zukunfts-Kerzen monoton bis 11:40 ET vorspulen,
+              // sodass canPlaceOrder (<= 11:35 ET) auch nach Reload dauerhaft gesperrt bleibt.
+              replayState.revealedIndex = bars.length - 1;
+              if (isBlind && progress) {
+                const nextProg = {
+                  ...progress,
+                  updated_at: new Date().toISOString(),
+                  active_blind_progress: {
+                    ...(progress.active_blind_progress || {}),
+                    [session.session_id]: bars.length - 1,
+                  },
+                };
+                await saveProgress(nextProg);
+              }
+              replayState.noTradeRevealed = true;
+              renderReplayView(container, ctx);
+            },
+          }),
+          el("button", {
+            type: "button",
+            class: "btn btn-secondary",
+            text: "Abbrechen, weiter steppen",
+            onClick: () => {
+              replayState.pendingNoTrade = false;
+              renderReplayView(container, ctx);
+            },
+          }),
+        ])
+      );
+    } else {
+      ntChildren.push(
+        el("span", { class: "small muted", text: "1. Markttag (1 Tap):" }),
+        el(
+          "div",
+          { class: "chip-row" },
+          MARKET_DAY_CHIPS.map((md) =>
+            el("button", {
+              type: "button",
+              class: `chip small-chip ${replayState.selectedMarketDayChip === md ? "is-active" : ""}`,
+              text: md,
+              onClick: (ev) => {
+                replayState.selectedMarketDayChip = replayState.selectedMarketDayChip === md ? null : md;
+                ev.currentTarget.parentElement.querySelectorAll(".chip").forEach((c) => {
+                  c.classList.toggle("is-active", c.textContent === replayState.selectedMarketDayChip);
+                });
+              },
+            })
+          )
+        ),
+        el("span", { class: "small muted", text: "2. Dein Zustand:" }),
+        el(
+          "div",
+          { class: "chip-row" },
+          QUICK_CHIPS.map((ch) =>
+            el("button", {
+              type: "button",
+              class: `chip small-chip ${replayState.selectedChips.has(ch) ? "is-active" : ""}`,
+              text: ch,
+              onClick: (ev) => {
+                if (replayState.selectedChips.has(ch)) replayState.selectedChips.delete(ch);
+                else replayState.selectedChips.add(ch);
+                ev.currentTarget.classList.toggle("is-active", replayState.selectedChips.has(ch));
+              },
+            })
+          )
+        ),
+        noteInputNt,
+        el("div", { class: "learn-actions-row" }, [
+          el("button", {
+            type: "button",
+            class: "btn btn-pos",
+            text: "Richtig gewartet (Bewusster No-Trade)",
+            onClick: () => commitReplayDayLog("NO_TRADE"),
+          }),
+          el("button", {
+            type: "button",
+            class: "btn btn-secondary",
+            text: "Setup übersehen (Verpasstes Setup)",
+            onClick: () => commitReplayDayLog("MISSED_SETUP"),
+          }),
+        ])
+      );
+    }
+    container.appendChild(el("section", { class: "card replay-notrade-card" }, ntChildren));
+  }
+
   // Live-Coach-Assistent (streng NUR im Coach-Modus!)
-  if (!isBlind && !replayState.lastResult && currentBar) {
+  if (!isBlind && !replayState.lastResult && !replayState.pendingNoTrade && currentBar) {
     const aboveVwap = Number(currentBar.c) >= Number(currentBar.vwap);
     const ibH = session.levels.ib_high ? Number(session.levels.ib_high) : null;
     const ibL = session.levels.ib_low ? Number(session.levels.ib_low) : null;
@@ -731,7 +1227,7 @@ export function renderReplayView(container, ctx) {
       bars.slice(0, replayState.revealedIndex + 1).some((b) => b.t >= "10:00" && Number(b.c) < ibL);
 
     container.appendChild(
-      el("section", { class: "card coach-hint-card" }, [
+      el("section", { class: "card coach-hint-card secondary-panel" }, [
         el("span", { class: "eyebrow", text: "Geführter Coach · Live-Check (in Blind-Prüfung deaktiviert)" }),
         el("div", { class: "learn-context-chips" }, [
           el("span", {
@@ -758,7 +1254,7 @@ export function renderReplayView(container, ctx) {
     );
   }
 
-  // Regelwerk-Bracket-Order-Drawer
+  // Regelwerk-Bracket-Order-Drawer (inkl. CRV-Wahl 2,0:1 vs. 1,5:1)
   if (replayState.orderDirection && canPlaceOrder) {
     const isSkipBlockedInCoach =
       !isBlind &&
@@ -768,7 +1264,7 @@ export function renderReplayView(container, ctx) {
       el("section", { class: "card replay-order-card" }, [
         el("div", { class: "card-head" }, [
           el("h2", {
-            text: `${replayState.orderDirection} Bracket-Order (Set-and-Forget ${cfg.default_replay_rr || "2.0"}:1)`,
+            text: `${replayState.orderDirection} Bracket-Order (Set-and-Forget ${replayState.targetRr}:1)`,
           }),
           el("span", {
             class: `badge ${
@@ -783,7 +1279,7 @@ export function renderReplayView(container, ctx) {
         ]),
         el("div", { class: "replay-order-grid" }, [
           el("div", {}, [
-            el("span", { class: "small muted", text: "Setup:" }),
+            el("span", { class: "small muted", text: "Setup & Ziel-CRV:" }),
             el("div", { class: "chip-row" }, [
               el("button", {
                 type: "button",
@@ -800,6 +1296,24 @@ export function renderReplayView(container, ctx) {
                 text: "Variante A (VWAP)",
                 onClick: () => {
                   replayState.setup = "VWAP_PULLBACK_A";
+                  renderReplayView(container, ctx);
+                },
+              }),
+              el("button", {
+                type: "button",
+                class: `chip ${replayState.targetRr === "2.0" ? "is-active" : ""}`,
+                text: "CRV 2,0:1",
+                onClick: () => {
+                  replayState.targetRr = "2.0";
+                  renderReplayView(container, ctx);
+                },
+              }),
+              el("button", {
+                type: "button",
+                class: `chip ${replayState.targetRr === "1.5" ? "is-active" : ""}`,
+                text: "CRV 1,5:1",
+                onClick: () => {
+                  replayState.targetRr = "1.5";
                   renderReplayView(container, ctx);
                 },
               }),
@@ -887,7 +1401,7 @@ export function renderReplayView(container, ctx) {
                       entry_bar_index: replayState.revealedIndex,
                       stop_buffer_points: replayState.stopBuffer,
                       stop_anchor: replayState.stopAnchor,
-                      target_rr: cfg.default_replay_rr || "2.0",
+                      target_rr: replayState.targetRr || cfg.default_replay_rr || "2.0",
                       contracts: 1,
                       if_revision_target: revs.trades_backtest || 0,
                       if_revision_learn: revs.learn_progress || 0,
@@ -904,6 +1418,7 @@ export function renderReplayView(container, ctx) {
                   replayState.selectedChips = new Set();
                   replayState.selectedMarketDayChip = null;
                   replayState.noteDraft = "";
+                  replayState.crosshairIdx = null;
                   await refreshReplayData();
                   toast("Blind-Trade verbindlich gebucht! Session gesperrt.", "ok");
                   renderReplayView(container, ctx);
@@ -918,7 +1433,7 @@ export function renderReplayView(container, ctx) {
                       entry_bar_index: replayState.revealedIndex,
                       stop_buffer_points: replayState.stopBuffer,
                       stop_anchor: replayState.stopAnchor,
-                      target_rr: cfg.default_replay_rr || "2.0",
+                      target_rr: replayState.targetRr || cfg.default_replay_rr || "2.0",
                       contracts: 1,
                     },
                     cfg
@@ -928,6 +1443,7 @@ export function renderReplayView(container, ctx) {
                   replayState.lastCommittedTargetRev = null;
                   replayState.lastEntryIndex = replayState.revealedIndex;
                   replayState.orderDirection = null;
+                  replayState.crosshairIdx = null;
                   renderReplayView(container, ctx);
                 }
               } catch (err) {
@@ -949,7 +1465,7 @@ export function renderReplayView(container, ctx) {
     );
   }
 
-  // Sofort-Auswertung & 10-Sekunden-Abschluss nach simuliertem Trade
+  // Sofort-Auswertung & 20-Sekunden-Mikro-Journal (ohne Fokus-Verlust bei Chip-Taps!)
   if (replayState.lastResult) {
     const res = replayState.lastResult;
     const isWin = res.net_pnl_usd_cents > 0;
@@ -972,7 +1488,7 @@ export function renderReplayView(container, ctx) {
               text: `Auflösung · Echter Handelstag ${session.trading_date} · Exit ${etClockToBerlinWithTz(session.trading_date, res.exit_bar_time_et)}`,
             }),
             el("h2", {
-              text: `${res.exit_reason}: ${fmtUsdCents(res.net_pnl_usd_cents)} (${res.net_r}\u00A0R netto)`,
+              text: `${res.exit_reason}: ${fmtUsdCents(res.net_pnl_usd_cents)} (${res.net_r}\u00A0R netto${res.net_r_slip2 ? ` · ${res.net_r_slip2}\u00A0R inkl. 2T Slip.` : ""})`,
             }),
           ]),
           el("span", {
@@ -1019,6 +1535,12 @@ export function renderReplayView(container, ctx) {
             })
           )
         ),
+        res.nearest_obstacle
+          ? el("p", {
+              class: "small muted tabular",
+              text: `Nächstes Hindernis in Trade-Richtung: ${res.nearest_obstacle.label} (${res.nearest_obstacle.distance_points}\u00A0Pkt. = ${res.nearest_obstacle.distance_r}\u00A0R).`,
+            })
+          : null,
         el("span", { class: "small muted", text: "20-Sekunden-Mikro-Journal · 1. Markttag (1 Tap):" }),
         el(
           "div",
@@ -1028,9 +1550,11 @@ export function renderReplayView(container, ctx) {
               type: "button",
               class: `chip small-chip ${replayState.selectedMarketDayChip === md ? "is-active" : ""}`,
               text: md,
-              onClick: () => {
+              onClick: (ev) => {
                 replayState.selectedMarketDayChip = replayState.selectedMarketDayChip === md ? null : md;
-                renderReplayView(container, ctx);
+                ev.currentTarget.parentElement.querySelectorAll(".chip").forEach((c) => {
+                  c.classList.toggle("is-active", c.textContent === replayState.selectedMarketDayChip);
+                });
               },
             })
           )
@@ -1044,10 +1568,10 @@ export function renderReplayView(container, ctx) {
               type: "button",
               class: `chip small-chip ${replayState.selectedChips.has(ch) ? "is-active" : ""}`,
               text: ch,
-              onClick: () => {
+              onClick: (ev) => {
                 if (replayState.selectedChips.has(ch)) replayState.selectedChips.delete(ch);
                 else replayState.selectedChips.add(ch);
-                renderReplayView(container, ctx);
+                ev.currentTarget.classList.toggle("is-active", replayState.selectedChips.has(ch));
               },
             })
           )
@@ -1092,8 +1616,10 @@ export function renderReplayView(container, ctx) {
                   replayState.selectedChips = new Set();
                   replayState.selectedMarketDayChip = null;
                   replayState.sessionId = null;
+                  replayState.crosshairIdx = null;
                   await refreshReplayData();
                   renderReplayView(container, ctx);
+                  window.scrollTo({ top: 0, behavior: "smooth" });
                   return;
                 }
                 const fresh = await apiFetch("/api/readiness");
@@ -1128,8 +1654,10 @@ export function renderReplayView(container, ctx) {
                 replayState.noteDraft = "";
                 replayState.selectedChips = new Set();
                 replayState.selectedMarketDayChip = null;
+                replayState.crosshairIdx = null;
                 await refreshReplayData();
                 renderReplayView(container, ctx);
+                window.scrollTo({ top: 0, behavior: "smooth" });
               } catch (err) {
                 toast(`Speichern fehlgeschlagen: ${err.message}`, "err");
               }
@@ -1198,6 +1726,7 @@ function renderReadinessSection(container, ctx, readiness) {
 
 function renderSyncSection(container, ctx, readiness) {
   const { el, apiFetch, refreshReplayData, toast } = ctx;
+  const isStandalone = isStandalonePwa();
 
   const fileInput = el("input", {
     type: "file",
@@ -1206,38 +1735,35 @@ function renderSyncSection(container, ctx, readiness) {
     onChange: async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
-      if (file.size > 5 * 1024 * 1024) {
-        toast("Import fehlgeschlagen: JSON-Datei überschreitet das 5-MB-Limit.", "err");
-        e.target.value = "";
-        return;
-      }
       try {
-        const text = await file.text();
-        const bundle = JSON.parse(text);
-        if (isStandalonePwa()) {
-          const res = await importBackupIntoStandalone(bundle);
-          toast(
-            `Backup eingelesen: +${res.addedBlind} Blind-Trades, +${res.addedCoach} Coach-Übungen, +${res.addedLogs} Journal-Einträge.`,
-            "ok"
-          );
+        const raw = await file.text();
+        const parsed = JSON.parse(raw);
+        if (isStandalone) {
+          await importBackupIntoStandalone(parsed);
+          toast("Backup verlustfrei im Handy-Speicher wiederhergestellt!", "ok");
         } else {
           const fresh = await apiFetch("/api/readiness");
-          const resp = await apiFetch("/api/mobile-sync/import", {
+          const revs = (fresh && fresh.revisions) || {
+            trades_backtest: 0,
+            replay_coach: 0,
+            journal: 0,
+            learn_progress: 0,
+            briefings: 0,
+          };
+          const res = await apiFetch("/api/mobile-sync/import", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              schema_version: 1,
-              exported_at: bundle.exported_at || new Date().toISOString(),
-              if_revisions: fresh.revisions,
-              blind_trades: bundle.blind_trades || [],
-              coach_trades: bundle.coach_trades || [],
-              day_logs: bundle.day_logs || [],
-              briefing_reviews: bundle.briefing_reviews || [],
-              learn_progress: bundle.learn_progress || null,
+              if_revisions: revs,
+              blind_trades: parsed.blind_trades || [],
+              coach_trades: parsed.coach_trades || [],
+              day_logs: parsed.day_logs || [],
+              learn_progress: parsed.learn_progress || null,
+              briefing_reviews: parsed.briefing_reviews || [],
             }),
           });
           toast(
-            `PC-Sync fertig: +${resp.imported_blind_trades} Blind-Trades, +${resp.imported_day_logs} Logs, +${resp.imported_briefing_reviews || 0} Briefing-Reviews, ${resp.merged_cards} SM-2-Karten gemerged!`,
+            `PC-Sync erfolgreich: +${res.imported_blind_trades} Blind-Trades, +${res.imported_coach_trades} Coach, +${res.imported_day_logs} Logs, +${res.imported_briefing_reviews || 0} Briefing-Checks.`,
             "ok"
           );
         }
@@ -1253,49 +1779,62 @@ function renderSyncSection(container, ctx, readiness) {
 
   container.appendChild(
     el("section", { class: "card" }, [
-      el("span", { class: "eyebrow", text: "100 % privat · Kein Cloud-Konto nötig" }),
-      el("h2", { text: "1-Klick Backup & PC-Sync (JSON)" }),
+      el("div", { class: "card-head" }, [
+        el("div", {}, [
+          el("span", { class: "eyebrow", text: "Datensicherheit & PC-Transfer (Zero-PII auf GitHub)" }),
+          el("h2", { text: "1-Klick Backup & Heim-PC Sync" }),
+        ]),
+        el("span", {
+          class: "badge badge-neutral",
+          text: isStandalone ? "Offline-Speicher (IndexedDB)" : "Lokaler Server aktiv",
+        }),
+      ]),
       el("p", {
-        class: "muted small",
-        text: isStandalonePwa()
-          ? "Alle deine Handy-Trades, Journal-Einträge und SM-2-Drills liegen doppelt gesichert in IndexedDB + localStorage. Exportiere sie regelmäßig als JSON (z. B. direkt in deinen Google-Drive-Ordner) und importiere die Datei am PC in dein lokales Edge."
-          : "Importiere hier deinen Handy-Export (edge_mobile_sync_*.json) verlustfrei und dedupliziert in deinen lokalen Stufenplan-Tresor.",
+        class: "muted",
+        text: isStandalone
+          ? "Alle deine Fortschritte, Drills, Blind-Trades und Notizen liegen ausschließlich lokal auf deinem Handy. Speichere regelmäßig ein Backup in Google Drive und importiere es zu Hause mit einem Klick in Edge."
+          : "Importiere hier dein Handy-Sync-JSON aus Google Drive. Alle Blind-Trades, Coach-Übungen, No-Trades und SM-2-Drills werden idempotent, dedupliziert und mit 409-Schutz in deine lokalen Edge-Stores übernommen.",
       }),
       el("div", { class: "learn-actions-row" }, [
-        el("button", {
-          type: "button",
-          class: "btn btn-primary",
-          text: "1-Klick Backup exportieren (JSON)",
-          onClick: async () => {
-            try {
-              const bundle = await buildMobileSyncExportBundle();
-              const fname = `edge_mobile_sync_${new Date().toISOString().slice(0, 10)}.json`;
-              const jsonStr = JSON.stringify(bundle, null, 2);
-              const blob = new Blob([jsonStr], { type: "application/json" });
-              if (navigator.share && navigator.canShare) {
-                const file = new File([blob], fname, { type: "application/json" });
-                if (navigator.canShare({ files: [file] })) {
-                  await navigator.share({ title: "Edge Mobile Backup", files: [file] });
-                  toast("Backup über Teilen-Menü exportiert!", "ok");
-                  return;
+        isStandalone
+          ? el("button", {
+              type: "button",
+              class: "btn btn-primary",
+              text: "Sync-Backup herunterladen / teilen (.json)",
+              onClick: async () => {
+                try {
+                  const bundle = await buildMobileSyncExportBundle();
+                  const jsonStr = JSON.stringify(bundle, null, 2);
+                  const filename = `edge_mobile_sync_${new Date().toISOString().slice(0, 10)}.json`;
+                  const blob = new Blob([jsonStr], { type: "application/json" });
+                  if (navigator.share && navigator.canShare) {
+                    const shareFile = new File([blob], filename, { type: "application/json" });
+                    if (navigator.canShare({ files: [shareFile] })) {
+                      await navigator.share({
+                        title: "Edge Mobile Sync Backup",
+                        files: [shareFile],
+                      });
+                      toast("Sync-Backup geteilt!", "ok");
+                      return;
+                    }
+                  }
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = filename;
+                  a.click();
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  toast(`Backup '${filename}' heruntergeladen.`, "ok");
+                } catch (err) {
+                  toast(`Export abgebrochen: ${err.message}`, "err");
                 }
-              }
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement("a");
-              a.href = url;
-              a.download = fname;
-              a.click();
-              URL.revokeObjectURL(url);
-              toast(`Backup ${fname} heruntergeladen!`, "ok");
-            } catch (err) {
-              toast(`Export abgebrochen: ${err.message}`, "err");
-            }
-          },
-        }),
+              },
+            })
+          : null,
         el("button", {
           type: "button",
-          class: "btn btn-secondary",
-          text: isStandalonePwa() ? "JSON-Backup wiederherstellen" : "Handy-Export am PC importieren (JSON)",
+          class: isStandalone ? "btn btn-secondary" : "btn btn-primary",
+          text: isStandalone ? "Backup wiederherstellen (.json)" : "Handy-Sync-JSON in Edge importieren",
           onClick: () => fileInput.click(),
         }),
         fileInput,
@@ -1303,7 +1842,7 @@ function renderSyncSection(container, ctx, readiness) {
       readiness
         ? el("p", {
             class: "small muted tabular",
-            text: `Aktueller Stand: ${readiness.blind_trade_count} Blind-Trades, ${readiness.blind_no_trade_count} No-Trades, ${readiness.coach_trade_count} Coach-Übungen.`,
+            text: `Aktueller Stand: ${readiness.blind_trade_count} Blind-Trades · ${readiness.blind_no_trade_count} No-Trades · ${readiness.coach_trade_count} Coach-Übungen · ${readiness.passed_gates}/6 Gates erfüllt.`,
           })
         : null,
     ])

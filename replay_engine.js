@@ -226,13 +226,20 @@ export function evaluateReplayTrade(session, req, config = {}) {
 
   const isLong = req.direction === "LONG";
 
-  // 1. Primaer-Ausfuehrung (Worst-Case SL vor TP!)
+  // 1. Primaer-Ausfuehrung (Gap-Fill + Worst-Case SL vor TP!)
   let exitReason = "TIME_STOP";
   let exitPriceTicks = priceToTicks(futureBars[futureBars.length - 1].c);
   let exitBarTimeEt = add5MinHHMM(futureBars[futureBars.length - 1].t);
   for (const bar of futureBars) {
+    const openT = priceToTicks(bar.o);
     const lowT = priceToTicks(bar.l);
     const highT = priceToTicks(bar.h);
+    if (isLong ? openT < stopPriceTicks : openT > stopPriceTicks) {
+      exitReason = "SL";
+      exitPriceTicks = openT;
+      exitBarTimeEt = add5MinHHMM(bar.t);
+      break;
+    }
     const slHit = isLong ? lowT <= stopPriceTicks : highT >= stopPriceTicks;
     const tpHit = isLong ? highT >= tpPriceTicks : lowT <= tpPriceTicks;
     if (slHit) {
@@ -256,6 +263,8 @@ export function evaluateReplayTrade(session, req, config = {}) {
   const riskUsdCents = stopTicks * cfg.tick_value_usd_cents * contracts;
   const grossR = round2Str(grossUsdCents / riskUsdCents);
   const netR = round2Str(netUsdCents / riskUsdCents);
+  const slip2Cents = 2 * cfg.tick_value_usd_cents * contracts;
+  const netRSlip2 = round2Str((netUsdCents - slip2Cents) / riskUsdCents);
 
   // 2. Unabhaengige Hypothesen (1,5:1, 2,0:1, BE +1R)
   const tp15Dist = roundHalfUpInt(stopTicks * 1.5);
@@ -316,16 +325,21 @@ export function evaluateReplayTrade(session, req, config = {}) {
       const slHit = isLong ? lowT <= stopPriceTicks : highT >= stopPriceTicks;
       const tp2Hit = isLong ? highT >= tp20Ticks : lowT <= tp20Ticks;
       const r1Hit = isLong ? highT >= beTriggerTicks : lowT <= beTriggerTicks;
+      const retraceToEntry = isLong ? lowT <= entryTicks : highT >= entryTicks;
       const closePastEntry = isLong ? closeT <= entryTicks : closeT >= entryTicks;
-      if (slHit || tp2Hit) {
+      if (slHit) {
+        beStoppedOut = false;
+        break;
+      }
+      if (r1Hit && (retraceToEntry || closePastEntry)) {
+        beStoppedOut = true;
+        break;
+      }
+      if (tp2Hit) {
         beStoppedOut = false;
         break;
       }
       if (r1Hit) {
-        if (closePastEntry) {
-          beStoppedOut = true;
-          break;
-        }
         beArmed = true;
       }
     } else {
@@ -344,23 +358,59 @@ export function evaluateReplayTrade(session, req, config = {}) {
 
   // 3. Objektive Regel-Diagnose
   const diagnostics = [];
+  const entryOH = priceToHundredths(entryBar.o);
   const entryH = priceToHundredths(entryBar.c);
   const vwapH = priceToHundredths(entryBar.vwap);
   const vwapAligned = isLong ? entryH >= vwapH : entryH <= vwapH;
   diagnostics.push(vwapAligned ? "VWAP_ALIGNED" : "COUNTER_VWAP");
 
-  if ((req.setup || "IB_RETEST_B") === "IB_RETEST_B") {
+  const candleConfirmed = isLong ? entryH > entryOH : entryH < entryOH;
+  const retestZoneH = 1000; // 10,00 Punkte Retest-/Pullback-Zone
+  const setupCode = req.setup || "IB_RETEST_B";
+
+  if (setupCode === "IB_RETEST_B") {
     const ibHigh = session.levels && session.levels.ib_high;
     const ibLow = session.levels && session.levels.ib_low;
-    let hasIbBreak = false;
+    let firstBreakIdx = -1;
     if (isLong && ibHigh != null) {
       const ibHighH = priceToHundredths(ibHigh);
-      hasIbBreak = bars.slice(0, idx).some((b) => b.t >= "10:00" && priceToHundredths(b.c) > ibHighH);
+      for (let i = 0; i < idx; i += 1) {
+        if (bars[i].t >= "10:00" && priceToHundredths(bars[i].c) > ibHighH) {
+          firstBreakIdx = i;
+          break;
+        }
+      }
     } else if (!isLong && ibLow != null) {
       const ibLowH = priceToHundredths(ibLow);
-      hasIbBreak = bars.slice(0, idx).some((b) => b.t >= "10:00" && priceToHundredths(b.c) < ibLowH);
+      for (let i = 0; i < idx; i += 1) {
+        if (bars[i].t >= "10:00" && priceToHundredths(bars[i].c) < ibLowH) {
+          firstBreakIdx = i;
+          break;
+        }
+      }
     }
+    const hasIbBreak = firstBreakIdx >= 0;
     diagnostics.push(hasIbBreak ? "IB_BREAK_CONFIRMED" : "NO_IB_CLOSE");
+    if (hasIbBreak) {
+      const retestBars = bars.slice(firstBreakIdx + 1, idx + 1);
+      let hasRetest = false;
+      if (isLong && ibHigh != null) {
+        const ibHighH = priceToHundredths(ibHigh);
+        hasRetest = retestBars.some((b) => priceToHundredths(b.l) <= ibHighH + retestZoneH);
+      } else if (!isLong && ibLow != null) {
+        const ibLowH = priceToHundredths(ibLow);
+        hasRetest = retestBars.some((b) => priceToHundredths(b.h) >= ibLowH - retestZoneH);
+      }
+      diagnostics.push(hasRetest ? "IB_RETEST_CONFIRMED" : "NO_IB_RETEST");
+    }
+    diagnostics.push(candleConfirmed ? "CONFIRMATION_CANDLE_OK" : "NO_CONFIRMATION_CANDLE");
+  } else if (setupCode === "VWAP_PULLBACK_A") {
+    const checkBars = idx > 0 ? [bars[idx - 1], entryBar] : [entryBar];
+    const hasVwapPullback = isLong
+      ? checkBars.some((b) => priceToHundredths(b.l) <= priceToHundredths(b.vwap) + retestZoneH)
+      : checkBars.some((b) => priceToHundredths(b.h) >= priceToHundredths(b.vwap) - retestZoneH);
+    diagnostics.push(hasVwapPullback ? "VWAP_PULLBACK_CONFIRMED" : "NO_VWAP_PULLBACK");
+    diagnostics.push(candleConfirmed ? "CONFIRMATION_CANDLE_OK" : "NO_CONFIRMATION_CANDLE");
   }
 
   if (stopTicks > cfg.stop_max_ticks) diagnostics.push("STOP_EXCEEDS_MAX");
@@ -405,6 +455,9 @@ export function evaluateReplayTrade(session, req, config = {}) {
   if (enforcedRuleViolation) recommendedGrade = "C";
   else if (
     diagnostics.includes("NO_IB_CLOSE") ||
+    diagnostics.includes("NO_IB_RETEST") ||
+    diagnostics.includes("NO_VWAP_PULLBACK") ||
+    diagnostics.includes("NO_CONFIRMATION_CANDLE") ||
     diagnostics.includes("OBSTACLE_TOO_CLOSE") ||
     diagnostics.includes("STOP_TOO_TIGHT")
   ) {
@@ -443,6 +496,7 @@ export function evaluateReplayTrade(session, req, config = {}) {
     net_pnl_usd_cents: netUsdCents,
     gross_r: grossR,
     net_r: netR,
+    net_r_slip2: netRSlip2,
     hypotheses: {
       hit_1_5r: hit15,
       hit_2_0r: hit20,
@@ -478,6 +532,7 @@ export function evaluatePhase2ReadinessLocal(
   coachTrades = []
 ) {
   const tickVal = Number(config.tick_value_usd_cents || 50);
+  const defaultFeeRt = Number(config.default_fee_roundturn_usd_cents || 150);
   const blindTrades = (backtestTrades || []).filter((t) => t.source_origin === "REPLAY_BLIND");
   const completeBlind = blindTrades
     .filter((t) => t.status === "COMPLETE")
@@ -526,7 +581,8 @@ export function evaluatePhase2ReadinessLocal(
       const feesR = Number(t.fees_usd_cents || 0) / riskCents;
       rValues.push(netR);
 
-      const extraCostCents = Number(t.fees_usd_cents || 0) + 2 * tickVal * ct;
+      const baseFee = Math.max(Number(t.fees_usd_cents || 0), defaultFeeRt * ct);
+      const extraCostCents = baseFee + 2 * tickVal * ct;
       stressedR.push((Number(t.net_pnl_usd_cents) - extraCostCents) / riskCents);
 
       const h = t.hypotheses || {};
@@ -583,7 +639,7 @@ export function evaluatePhase2ReadinessLocal(
     const splitIdx = Math.max(1, Math.floor(rValues.length * 0.7));
     const inMean = mean(rValues.slice(0, splitIdx));
     const outMean = mean(rValues.slice(splitIdx));
-    if (inMean !== null && outMean !== null && inMean > 0 && outMean < 0) {
+    if (inMean !== null && outMean !== null && inMean > 0 && (outMean <= 0 || outMean < inMean * 0.5)) {
       oosDegradation = true;
     }
   }
@@ -743,4 +799,27 @@ export function evaluatePhase2ReadinessLocal(
     linked_trades_count: linkedCount,
     gates,
   };
+}
+
+/**
+ * Deterministische Mischung der Blind-Sessions quer ueber alle Monate (verhindert Regime-Cluster-Bias
+ * und Vortags-Vorwissen, bleibt aber ueber alle Geraete hinweg reproduzierbar).
+ */
+export function orderBlindSessionsDeterministic(sessions) {
+  const list = Array.isArray(sessions) ? [...sessions] : [];
+  const score = (sid) => {
+    let h = 2166136261;
+    const raw = `EDGE_BLIND_SHUFFLE_V1|${sid || ""}`;
+    for (let i = 0; i < raw.length; i += 1) {
+      h ^= raw.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  };
+  return list.sort((a, b) => {
+    const sa = score(a.session_id);
+    const sb = score(b.session_id);
+    if (sa !== sb) return sa - sb;
+    return String(a.session_id || "").localeCompare(String(b.session_id || ""));
+  });
 }

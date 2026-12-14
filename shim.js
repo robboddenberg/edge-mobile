@@ -258,7 +258,12 @@ export async function importBackupIntoStandalone(bundle) {
     ...(st.learn_progress.completed_blind_sessions || []),
     ...st.blind_trades.map((t) => t.replay_session_id).filter(Boolean),
     ...st.day_logs
-      .filter((d) => d.source_origin === "REPLAY_BLIND" && d.entry_type === "NO_TRADE" && d.replay_session_id)
+      .filter(
+        (d) =>
+          d.source_origin === "REPLAY_BLIND" &&
+          (d.entry_type === "NO_TRADE" || d.entry_type === "MISSED_SETUP") &&
+          d.replay_session_id
+      )
       .map((d) => d.replay_session_id),
   ]);
   const derivedCompleted = new Set(st.learn_progress.completed_blind_sessions || []);
@@ -293,7 +298,10 @@ export async function importBackupIntoStandalone(bundle) {
   for (const d of Array.isArray(bundle.day_logs) ? bundle.day_logs : []) {
     if (!d || typeof d !== "object") continue;
     if (d.import_hash && logHashes.has(d.import_hash)) continue;
-    const isBlindNoTrade = d.source_origin === "REPLAY_BLIND" && d.entry_type === "NO_TRADE" && d.replay_session_id;
+    const isBlindNoTrade =
+      d.source_origin === "REPLAY_BLIND" &&
+      (d.entry_type === "NO_TRADE" || d.entry_type === "MISSED_SETUP") &&
+      d.replay_session_id;
     if (isBlindNoTrade && btSessions.has(d.replay_session_id)) continue;
     st.day_logs.push({ ...d, screenshot_id: null });
     if (d.import_hash) logHashes.add(d.import_hash);
@@ -430,7 +438,11 @@ async function handleStandaloneRoute(path, options) {
 
     const evalRes = evaluateReplayTrade(session, bodyObj, st.config);
     const nowIso = new Date().toISOString();
-    const rawGrade = evalRes.enforced_rule_violation ? "C" : bodyObj.process_grade || "A";
+    const gradeRank = { A: 0, B: 1, C: 2 };
+    const reqGrade = bodyObj.process_grade || "A";
+    const recGrade = evalRes.recommended_grade || "A";
+    const rawGrade =
+      (gradeRank[recGrade] ?? 0) >= (gradeRank[reqGrade] ?? 0) ? recGrade : reqGrade;
     const trade = {
       id: makeUuid(),
       mode: "BACKTEST",
@@ -498,7 +510,9 @@ async function handleStandaloneRoute(path, options) {
     const session = (pack.sessions || []).find((s) => s.session_id === bodyObj.session_id);
     if (!session) throw Object.assign(new Error("Session nicht gefunden."), { status: 404 });
 
-    const shouldLock = bodyObj.replay_mode === "BLIND" && bodyObj.entry_type === "NO_TRADE";
+    const shouldLock =
+      bodyObj.replay_mode === "BLIND" &&
+      (bodyObj.entry_type === "NO_TRADE" || bodyObj.entry_type === "MISSED_SETUP");
     if (shouldLock && (st.learn_progress.completed_blind_sessions || []).includes(session.session_id)) {
       throw Object.assign(new Error("Blind-Session bereits abgeschlossen."), { status: 423 });
     }
@@ -671,6 +685,26 @@ async function handleStandaloneRoute(path, options) {
           },
         }
       : latest;
+    const dayTrades = (st.blind_trades || []).filter(
+      (t) => t.trading_date === enriched.trading_date && t.status === "COMPLETE"
+    );
+    const dayLogs = (st.day_logs || []).filter((d) => d.trading_date === enriched.trading_date);
+    const btCount = dayTrades.length;
+    const wins = dayTrades.filter((t) => Number(t.net_pnl_usd_cents || 0) > 0).length;
+    const losses = dayTrades.filter((t) => Number(t.net_pnl_usd_cents || 0) < 0).length;
+    const netPnlCents = dayTrades.reduce((acc, t) => acc + Number(t.net_pnl_usd_cents || 0), 0);
+    const noTradeLogged = dayLogs.some((d) => d.entry_type === "NO_TRADE");
+    const missedLogged = dayLogs.some((d) => d.entry_type === "MISSED_SETUP");
+    const outcomeLabel =
+      btCount > 0
+        ? `${btCount} Blind-Trade(s)`
+        : noTradeLogged
+          ? "Bewusster No-Trade"
+          : missedLogged
+            ? "Setup verpasst"
+            : dayLogs.length > 0
+              ? `${dayLogs.length} Journal-Log(s)`
+              : "Keine Session";
     return {
       revision: st.revisions.briefings || 0,
       briefings: [enriched],
@@ -679,9 +713,18 @@ async function handleStandaloneRoute(path, options) {
           trading_date: enriched.trading_date,
           primary_briefing: enriched,
           phases: [enriched],
-          linked_trades_count: 0,
-          linked_day_logs_count: (st.day_logs || []).filter((d) => d.trading_date === enriched.trading_date).length,
-          session_net_pnl_usd_cents: 0,
+          linked_trades_count: btCount,
+          linked_day_logs_count: dayLogs.length,
+          session_net_pnl_usd_cents: netPnlCents,
+          session_summary: {
+            trades_count: 0,
+            backtest_trades_count: btCount,
+            wins,
+            losses,
+            total_net_r: null,
+            net_pnl_usd_cents: netPnlCents,
+            outcome_label: outcomeLabel,
+          },
         },
       ],
     };
