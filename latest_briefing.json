@@ -1,55 +1,107 @@
 {
-  "id": "f9843cdb-fc57-4712-bb7d-fee402b8d2f0",
+  "id": "376b3f15-5f44-47d9-99b9-14022bf0f8d5",
   "trading_date": "2026-12-14",
-  "phase": "PRE_MARKET",
-  "generated_at": "2026-12-14T04:42:00.252835Z",
+  "phase": "OPEN_PULSE",
+  "generated_at": "2026-12-14T17:50:48.884259Z",
   "generation_origin": "CLOUD_JOB",
   "data_source": "NQ=F",
   "intraday_available": true,
   "calendar_status": "SEED_ONLY",
   "trends": {
     "monthly": "NEUTRAL",
-    "weekly": "BEAR",
+    "weekly": "NEUTRAL",
     "daily": "NEUTRAL"
   },
   "levels": {
     "asia_high": "26537.00",
     "asia_low": "26329.25",
-    "eu_high": null,
-    "eu_low": null,
-    "pdh": "26537.00",
-    "pdl": "26329.25",
-    "last_price": "26394.25",
+    "eu_high": "26560.00",
+    "eu_low": "26247.25",
+    "pdh": "26520.75",
+    "pdl": "25638.25",
+    "last_price": "26450.25",
     "manual_levels": []
   },
-  "atr14_daily_points": "748.66",
-  "premarket_range_points": "207.75",
-  "atr_consumed_pct": "27.75",
-  "atr5m_points": "29.84",
+  "atr14_daily_points": "876.95",
+  "premarket_range_points": "312.75",
+  "atr_consumed_pct": "35.66",
+  "atr5m_points": "73.70",
   "atr5m_stop_status": "CRITICAL_SKIP_RISK",
   "free_space": {
     "long": {
-      "reference_price": "26394.25",
-      "nearest_level_name": "PDH",
-      "nearest_level_price": "26537.00",
-      "distance_points": "142.75",
+      "reference_price": "26717.00",
+      "nearest_level_name": "Freie Zone",
+      "nearest_level_price": null,
+      "distance_points": null,
       "status": "OPEN"
     },
     "short": {
-      "reference_price": "26394.25",
-      "nearest_level_name": "PDL",
+      "reference_price": "26339.50",
+      "nearest_level_name": "AsiaL",
       "nearest_level_price": "26329.25",
-      "distance_points": "65.00",
-      "status": "OPEN"
+      "distance_points": "10.25",
+      "status": "BLOCKED"
     }
   },
-  "trigger_sentence": "Wenn ab 16:05 MEZ erst ein eindeutiger 5m-Ausbruch + Retest an IBH/IBL auf VWAP-Seite steht, dann A+ Einstieg im 12 bis 25 Pkt. Korridor; sonst bis 17:45 MEZ SKIP. Achtung: 5m-ATR bei 29.84 Pkt. (hohe SKIP-Gefahr > 25 Pkt.).",
+  "trigger_sentence": "Wenn ab 16:05 MEZ ein 5m-Schluss unter IBL 26339.50 + sauberer Retest unter VWAP folgt, dann Short-Fokus (Platz bis AsiaL: 10.25 Pkt.); sonst bis 17:45 MEZ SKIP. Achtung: 5m-ATR bei 73.70 Pkt. (hohe SKIP-Gefahr > 25 Pkt.).",
   "news_events": [],
   "traffic_light": "GREEN",
   "traffic_light_reasons": [
     "Saubere Marktstruktur, normale Vorlauf-Volatilität und keine roten Blockade-News erkannt."
   ],
   "expectation_text": "Reguläre Session mit ausgeglichener Ausgangslage. Um 16:00 MEZ Initial Balance prüfen und ab 16:05 MEZ auf sauberen Retest warten.",
-  "open_pulse": null,
+  "open_pulse": {
+    "snapshot_time_et": "12:50",
+    "ib_high": "26717.00",
+    "ib_low": "26339.50",
+    "ib_size_points": "377.50",
+    "vwap_position": "BELOW",
+    "swept_levels": [
+      "Asia Hoch gebrochen",
+      "EU Hoch gebrochen"
+    ],
+    "headline": "IB bisher 377.50 Pkt. (sehr groß, Geduld / Variante A prüfen), Kurs unter VWAP (Short-Zone), Asia Hoch gebrochen, EU Hoch gebrochen."
+  },
+  "prev_session_review": {
+    "prev_trading_date": "2026-12-11",
+    "prev_briefing_id": "45397daf-abf9-4157-9868-865b113acb4e",
+    "prev_traffic_light": "GREEN",
+    "prev_trends": {
+      "monthly": "NEUTRAL",
+      "weekly": "BEAR",
+      "daily": "NEUTRAL"
+    },
+    "prev_atr5m_points": null,
+    "prev_atr5m_stop_status": null,
+    "prev_atr_consumed_pct": "60.26",
+    "session_type": "TREND_BULL",
+    "ib_high": "26164.25",
+    "ib_low": "25965.00",
+    "ib_size_points": "199.25",
+    "ib_break_direction": "LONG",
+    "had_clean_retest_b": false,
+    "vwap_close_side": "ABOVE",
+    "median_5m_range_points": "77.00",
+    "max_5m_range_points": "181.25",
+    "levels_touched": [
+      "EUH",
+      "AsiaH"
+    ],
+    "verdict": "ACCURATE",
+    "verdict_label": "Treffer (Einschätzung passte)",
+    "summary_text": "Vortag 2026-12-11 war GRÜN und passte zur realen NY-Session: bullischer IB-Ausbruch (Long) (IB 199.25 Pkt., Median-5m 77.00 Pkt.). Ausbruch lief ohne tiefen Retest (nicht jagen).",
+    "learning_note": "Scanner Variante B: 0 regelkonforme Setups im Fenster (No-Trade mathematisch optimal). Gefiltert (B): 1x Stop > 25 Pkt.. Hohe Real-Volatilität (Median-5m 77.00 Pkt. > 25 Pkt.): Stop-Korridor war kaum spielbar (SKIP-Umfeld).",
+    "setup_scan": {
+      "variant_b_count": 0,
+      "variant_a_count": 0,
+      "variant_b_first_outcome": null,
+      "variant_a_first_outcome": null,
+      "filtered_stop_too_wide_count": 1,
+      "filtered_stop_too_tight_count": 0,
+      "filtered_obstacle_count": 0,
+      "filtered_red_day": false,
+      "opportunities": []
+    }
+  },
   "review": null
 }
