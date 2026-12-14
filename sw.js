@@ -1,4 +1,4 @@
-const CACHE_NAME = "edge-shell-v5";
+const CACHE_NAME = "edge-shell-v7";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -39,7 +39,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: "no-cache" })
       .then((resp) => {
         if (
           resp &&

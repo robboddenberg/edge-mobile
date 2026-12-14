@@ -382,18 +382,21 @@ export function renderLearnView(container, ctx) {
         text: gate1.passed ? "Gate 1 BESTANDEN" : `Gate 1: ${gate1.masteryPct} %`,
       }),
     ]),
-    el("div", { class: "learn-kpi-grid" }, [
-      el("div", { class: "mini-kpi" }, [
-        el("span", { class: "mini-kpi-lbl", text: "Micro-Lektionen" }),
-        el("strong", { class: "tabular", text: `${gate1.completedModules} / ${gate1.totalModules}` }),
+    el("div", { class: "learn-progress-strip" }, [
+      el("div", { class: "small muted tabular", style: "display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;" }, [
+        el("span", {
+          text: `${gate1.completedModules}/${gate1.totalModules} Module · ${gate1.masteredDrills}/${gate1.totalDrills} Drills beherrscht`,
+        }),
+        el("strong", {
+          class: gate1.dueDrills > 0 ? "warn" : "pos",
+          text: `${gate1.dueDrills} heute fällig`,
+        }),
       ]),
-      el("div", { class: "mini-kpi" }, [
-        el("span", { class: "mini-kpi-lbl", text: "Beherrschte Drills" }),
-        el("strong", { class: "tabular", text: `${gate1.masteredDrills} / ${gate1.totalDrills}` }),
-      ]),
-      el("div", { class: "mini-kpi" }, [
-        el("span", { class: "mini-kpi-lbl", text: "Heute fällig (SM-2)" }),
-        el("strong", { class: "tabular", text: String(gate1.dueDrills) }),
+      el("div", { class: "meter" }, [
+        el("div", {
+          class: `meter-fill ${gate1.passed ? "is-pos" : "is-accent"}`,
+          style: `width:${Math.min(100, Math.max(0, gate1.masteryPct))}%`,
+        }),
       ]),
     ]),
     el("div", { class: "learn-subnav", role: "tablist", "aria-label": "Lernbereiche" }, [
@@ -449,38 +452,48 @@ function renderModulesSection(container, ctx, progress) {
   const { el, learnState, saveProgress, toast } = ctx;
   const completedSet = new Set(progress.completed_modules || []);
 
-  // Modul-Auswahl (kompakte 3-Minuten-Karten)
-  const listWrap = el("div", { class: "learn-module-grid" });
+  // Modul-Auswahl (kompaktes Snap-Karussell am Handy, Grid am Desktop)
+  const listWrap = el("div", { class: "learn-module-grid", role: "listbox", "aria-label": "8 Micro-Lektionen" });
+  let selectedBtn = null;
   for (const mod of LEARN_MODULES) {
     const isDone = completedSet.has(mod.id);
     const isSelected = learnState.activeModuleId === mod.id;
-    listWrap.appendChild(
-      el(
-        "button",
-        {
-          type: "button",
-          class: `learn-module-btn ${isSelected ? "is-selected" : ""} ${isDone ? "is-done" : ""}`,
-          onClick: () => {
-            learnState.activeModuleId = mod.id;
-            learnState.moduleQuizAnswers = {};
-            renderLearnView(container, ctx);
-          },
+    const modBtn = el(
+      "button",
+      {
+        type: "button",
+        role: "option",
+        "aria-selected": String(isSelected),
+        class: `learn-module-btn ${isSelected ? "is-selected" : ""} ${isDone ? "is-done" : ""}`,
+        onClick: () => {
+          learnState.activeModuleId = mod.id;
+          learnState.moduleQuizAnswers = {};
+          renderLearnView(container, ctx);
         },
-        [
-          el("div", { class: "learn-mod-top" }, [
-            el("span", { class: "mono small muted", text: `Modul ${mod.num}` }),
-            el("span", {
-              class: `badge ${isDone ? "badge-pos" : "badge-neutral"}`,
-              text: isDone ? "Erledigt" : mod.duration,
-            }),
-          ]),
-          el("strong", { text: mod.title }),
-          el("span", { class: "small muted", text: mod.subtitle }),
-        ]
-      )
+      },
+      [
+        el("div", { class: "learn-mod-top" }, [
+          el("span", { class: "mono small muted", text: `Modul ${mod.num}` }),
+          el("span", {
+            class: `badge ${isDone ? "badge-pos" : "badge-neutral"}`,
+            text: isDone ? "Erledigt" : mod.duration,
+          }),
+        ]),
+        el("strong", { text: mod.title }),
+        el("span", { class: "small muted", text: mod.subtitle }),
+      ]
     );
+    if (isSelected) selectedBtn = modBtn;
+    listWrap.appendChild(modBtn);
   }
-  container.appendChild(el("section", { class: "card" }, [listWrap]));
+  container.appendChild(listWrap);
+  if (selectedBtn && window.innerWidth <= 640) {
+    requestAnimationFrame(() => {
+      try {
+        selectedBtn.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+      } catch (_) {}
+    });
+  }
 
   const activeMod = LEARN_MODULES.find((m) => m.id === learnState.activeModuleId) || LEARN_MODULES[0];
   if (!activeMod) return;
@@ -605,12 +618,13 @@ function renderDrillsSection(container, ctx, progress) {
       today,
       learnState.includeUpcomingDrills
     );
+    learnState.drillSessionTotal = learnState.drillSessionQueue.length;
     learnState.drillChosenOption = null;
     learnState.drillRevealed = false;
   }
 
-  // Kategorie-Filterleiste
-  const filterRow = el("div", { class: "chip-row" }, [
+  // Kategorie-Filterleiste (rahmenlos, horizontal scrollbar am Handy)
+  const filterRow = el("div", { class: "learn-filter-strip secondary-panel" }, [
     el("button", {
       type: "button",
       class: `chip ${catFilter === "ALL" ? "is-active" : ""}`,
@@ -635,7 +649,7 @@ function renderDrillsSection(container, ctx, progress) {
     ),
   ]);
 
-  container.appendChild(el("section", { class: "card secondary-panel" }, [filterRow]));
+  container.appendChild(filterRow);
 
   const currentId = learnState.drillSessionQueue[0];
   const card = DRILL_CARDS.find((c) => c.id === currentId);
@@ -669,7 +683,14 @@ function renderDrillsSection(container, ctx, progress) {
   const lightTxt =
     card.light === "GREEN" ? "Ampel GRÜN" : card.light === "RED" ? "Ampel ROT" : "Ampel GELB";
 
+  const totalInRound = Math.max(learnState.drillSessionTotal || 1, learnState.drillSessionQueue.length);
+  const doneInRound = Math.max(0, totalInRound - learnState.drillSessionQueue.length);
+  const roundPct = Math.round((doneInRound / totalInRound) * 100);
+
   const drillCardEl = el("section", { class: "card learn-drill-card" }, [
+    el("div", { class: "meter", style: "height:4px;margin-bottom:12px;" }, [
+      el("div", { class: "meter-fill is-accent", style: `width:${roundPct}%` }),
+    ]),
     el("div", { class: "card-head" }, [
       el("div", {}, [
         el("span", {

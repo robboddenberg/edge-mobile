@@ -632,6 +632,15 @@ function buildChipSelector(selectedSet, extraKnownChips = [], onChange = null) {
   }
   const wrap = el("div", { class: "stack", style: "gap:8px" });
   const chipBox = el("div", { class: "chip-wrap" });
+  let showCustom = false;
+
+  const customRow = el("div", { style: "display:none;gap:8px;align-items:center;" });
+  const customInput = el("input", {
+    type: "text",
+    placeholder: "Eigenen Gefühls-Chip oder Ausdruck ergänzen ...",
+    "aria-label": "Eigenen Gefühls-Chip ergänzen",
+    maxlength: 40,
+  });
 
   const renderChips = () => {
     clearNode(chipBox);
@@ -652,16 +661,23 @@ function buildChipSelector(selectedSet, extraKnownChips = [], onChange = null) {
         })
       );
     }
+    chipBox.appendChild(
+      el("button", {
+        type: "button",
+        class: `chip-btn${showCustom ? " is-selected" : ""}`,
+        "aria-expanded": String(showCustom),
+        text: showCustom ? "Schließen" : "+ Eigener",
+        onClick: () => {
+          showCustom = !showCustom;
+          customRow.style.display = showCustom ? "flex" : "none";
+          renderChips();
+          if (showCustom) customInput.focus();
+        },
+      })
+    );
   };
   renderChips();
 
-  const customRow = el("div", { style: "display:flex;gap:8px;align-items:center;" });
-  const customInput = el("input", {
-    type: "text",
-    placeholder: "Eigenen Gefühls-Chip oder Ausdruck ergänzen ...",
-    "aria-label": "Eigenen Gefühls-Chip ergänzen",
-    maxlength: 40,
-  });
   const addBtn = el("button", {
     type: "button",
     class: "btn btn-sm btn-nowrap",
@@ -808,10 +824,10 @@ function buildHypothesisChart(series) {
   const padB = 26;
 
   const keys = [
-    { field: "h_1_5r_cum_r", label: "1,5:1 Ziel", color: "#4F7CFF" },
-    { field: "h_2_0r_cum_r", label: "2,0:1 Ziel", color: "#22C58B" },
-    { field: "h_be_cum_r", label: "Break-Even (bei +1 R)", color: "#E5A035" },
-    { field: "actual_cum_r", label: "Tatsächlich (Netto R)", color: "#98A2B3" },
+    { field: "h_1_5r_cum_r", label: "1,5:1 Ziel", color: "var(--accent)" },
+    { field: "h_2_0r_cum_r", label: "2,0:1 Ziel", color: "var(--positive)" },
+    { field: "h_be_cum_r", label: "Break-Even (bei +1 R)", color: "var(--warning)" },
+    { field: "actual_cum_r", label: "Tatsächlich (Netto R)", color: "var(--text-secondary)" },
   ];
 
   const allVals = [0];
@@ -1624,55 +1640,64 @@ function renderBriefingView() {
       ]),
     ]);
 
-    const rightChildren = [
-      el("div", { class: "panel" }, [
-        el("div", { class: "panel-head" }, [
-          el("h2", { class: "panel-title", text: "5-Sekunden-Spielplan & Tages-Ampel" }),
-          el("span", { class: `pill ${lightPillClass}`, text: lightLabel }),
-        ]),
-        briefWin.is_dst_mismatch
-          ? el("div", {
-              class: "pill pill-warn",
-              style: "margin-bottom:10px;",
-              text: `US/EU-Zeitumstellung aktiv (-1 Std.): IB ${briefWin.ny_open} bis ${briefWin.ib_end}, Fenster ${briefWin.entry_start} bis ${briefWin.time_stop} ${briefWin.tz_label}`,
-            })
-          : el("div", {
-              class: "small muted tabular",
-              style: "margin-bottom:8px;",
-              text: `Europa-Fenster: IB ${briefWin.ny_open} bis ${briefWin.ib_end} · Einstieg ${briefWin.entry_start} bis ${briefWin.time_stop} ${briefWin.tz_label}`,
-            }),
-        displayed.trigger_sentence
-          ? el("p", {
-              style: "margin:0 0 10px;font-weight:600;",
-              text: displayed.trigger_sentence,
-            })
-          : null,
-        el("p", { class: "small muted", style: "margin:0 0 12px;", text: displayed.expectation_text }),
-        el(
-          "div",
-          { class: "data-list" },
-          displayed.traffic_light_reasons.map((r) =>
-            el("div", { class: "data-row" }, [el("span", { class: "small muted", text: r })])
-          )
-        ),
-        standalone
-          ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;" }, [
-              el("button", {
-                type: "button",
-                class: "btn btn-pos btn-sm",
-                text: "Heute bewusst No-Trade loggen",
-                onClick: () => setView("journal"),
-              }),
-              el("button", {
-                type: "button",
-                class: "btn btn-primary btn-sm",
-                text: "Abend-Replay üben",
-                onClick: () => setView("replay"),
-              }),
-            ])
-          : null,
+    const heroLightTone =
+      displayed.traffic_light === "GREEN"
+        ? "is-green"
+        : displayed.traffic_light === "RED"
+          ? "is-red"
+          : "is-yellow";
+
+    const heroBriefingCard = el("div", { class: `panel briefing-hero-card ${heroLightTone}`, style: "margin-bottom:14px;" }, [
+      el("div", { class: "panel-head" }, [
+        el("h2", { class: "panel-title", text: `5-Sekunden-Spielplan & Tages-Ampel (${displayed.trading_date})` }),
+        el("span", { class: `pill ${lightPillClass}`, text: lightLabel }),
       ]),
-    ];
+      briefWin.is_dst_mismatch
+        ? el("div", {
+            class: "pill pill-warn",
+            style: "margin-bottom:8px;",
+            text: `US/EU-Zeitumstellung aktiv (-1 Std.): IB ${briefWin.ny_open} bis ${briefWin.ib_end}, Fenster ${briefWin.entry_start} bis ${briefWin.time_stop} ${briefWin.tz_label}`,
+          })
+        : el("div", {
+            class: "small muted tabular",
+            style: "margin-bottom:6px;",
+            text: `Europa-Fenster: IB ${briefWin.ny_open} bis ${briefWin.ib_end} · Einstieg ${briefWin.entry_start} bis ${briefWin.time_stop} ${briefWin.tz_label}`,
+          }),
+      displayed.trigger_sentence
+        ? el("p", {
+            class: "briefing-hero-trigger",
+            text: displayed.trigger_sentence,
+          })
+        : null,
+      el("p", { class: "small muted", style: "margin:0 0 10px;", text: displayed.expectation_text }),
+      el(
+        "div",
+        { class: "data-list" },
+        displayed.traffic_light_reasons.map((r) =>
+          el("div", { class: "data-row" }, [el("span", { class: "small muted", text: r })])
+        )
+      ),
+      standalone
+        ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;" }, [
+            el("button", {
+              type: "button",
+              class: "btn btn-pos btn-sm",
+              text: "Heute bewusst No-Trade loggen",
+              onClick: () => setView("journal"),
+            }),
+            el("button", {
+              type: "button",
+              class: "btn btn-primary btn-sm",
+              text: "Abend-Replay üben",
+              onClick: () => setView("replay"),
+            }),
+          ])
+        : null,
+    ]);
+
+    root.appendChild(heroBriefingCard);
+
+    const rightChildren = [];
 
     if (displayed.open_pulse) {
       const pulseBerlin = etClockToBerlinWithTz(
@@ -1928,10 +1953,19 @@ function renderBriefingView() {
     );
   });
 
-  root.appendChild(
-    el("div", { class: "panel secondary-focus", style: "margin-top:16px;" }, [
-      el("div", { class: "panel-head" }, [
-        el("h2", { class: "panel-title", text: `Briefing-Archiv (${archiveDays.length} Handelstage)` }),
+  const archiveDetails = el(
+    "details",
+    {
+      class: "panel secondary-focus archive-details",
+      style: "margin-top:16px;",
+      ...(window.innerWidth > 960 ? { open: "" } : {}),
+    },
+    [
+      el("summary", { class: "archive-summary" }, [
+        el("span", { class: "panel-title", text: `Briefing-Archiv (${archiveDays.length} Handelstage)` }),
+        el("span", { class: "small muted", text: "Ein-/Ausklappen" }),
+      ]),
+      el("div", { style: "margin-top:12px;display:grid;gap:12px;" }, [
         el("div", { class: "header-actions" }, [
           importJsonInput,
           el("button", {
@@ -1947,12 +1981,14 @@ function renderBriefingView() {
             onClick: () => runAutoBriefingSync(false, true),
           }),
         ]),
+        archiveCards.length
+          ? el("div", { class: "entry-list" }, archiveCards.slice(0, 30))
+          : el("p", { class: "small muted", text: "Noch keine vergangenen Briefings im Archiv vorhanden." }),
       ]),
-      archiveCards.length
-        ? el("div", { class: "entry-list" }, archiveCards.slice(0, 30))
-        : el("p", { class: "small muted", text: "Noch keine vergangenen Briefings im Archiv vorhanden." }),
-    ])
+    ]
   );
+
+  root.appendChild(archiveDetails);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -2779,7 +2815,12 @@ function renderJournalView() {
     }
   }
 
-  const jDate = el("input", { type: "date", value: state.todayEt });
+  const jDate = el("input", {
+    type: "date",
+    value: state.todayEt,
+    "aria-label": "Handelstag",
+    style: "max-width:155px;",
+  });
   const jNotes = el("textarea", {
     placeholder: "Deine ehrlichen Stichpunkte oder eigene Ausdrücke (z. B. 'Hände stillgehalten trotz Zucken') ...",
   });
@@ -2895,9 +2936,12 @@ function renderJournalView() {
     : null;
 
   const leftCol = el("div", { class: "panel" }, [
-    el("div", { class: "panel-head" }, [
-      el("h2", { class: "panel-title", text: "20-Sekunden-Mikro-Journal" }),
-      el("span", { class: "small muted", text: `Modus: ${mode}` }),
+    el("div", { class: "panel-head", style: "align-items:center;" }, [
+      el("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap;" }, [
+        el("h2", { class: "panel-title", text: "20-Sekunden-Mikro-Journal" }),
+        el("span", { class: "pill pill-neutral", text: mode }),
+      ]),
+      jDate,
     ]),
     state.lastSessionClosed
       ? el("div", { class: "entry-card", style: "margin-bottom:12px;border-color:var(--positive);" }, [
@@ -2906,7 +2950,6 @@ function renderJournalView() {
         ])
       : null,
     el("div", { class: "form-grid" }, [
-      el("label", { class: "field full" }, [el("span", { text: "Handelstag" }), jDate]),
       el("div", { class: "field full" }, [
         el("span", { text: "1. Markttag heute (1 Tap)" }),
         marketDayRow,
@@ -2927,12 +2970,18 @@ function renderJournalView() {
           ])
         : null,
     ]),
-    el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;" }, [
+    el("div", { class: "journal-action-grid" }, [
       el("button", {
         type: "button",
         class: "btn btn-pos",
-        text: "Bewusster No-Trade (Disziplin-Sieg)",
+        text: "Bewusster No-Trade",
         onClick: () => saveJournalType("NO_TRADE", "Kein sauberes Setup vorhanden, Hände bewusst stillgehalten."),
+      }),
+      el("button", {
+        type: "button",
+        class: "btn btn-primary",
+        text: "Session schließen",
+        onClick: () => saveJournalType("SESSION_CLOSE", "Handelstag sauber abgeschlossen."),
       }),
       el("button", {
         type: "button",
@@ -2943,14 +2992,8 @@ function renderJournalView() {
       el("button", {
         type: "button",
         class: "btn",
-        text: "Pre-Session-Check (60s)",
+        text: "Pre-Session-Check",
         onClick: () => saveJournalType("PRE_SESSION_CHECK", "Pre-Session-Gate ruhig abgehakt, Kopf klar."),
-      }),
-      el("button", {
-        type: "button",
-        class: "btn btn-primary",
-        text: "Session schließen",
-        onClick: () => saveJournalType("SESSION_CLOSE", "Handelstag sauber abgeschlossen."),
       }),
     ]),
     quickBriefingReviewBox,
@@ -3335,6 +3378,7 @@ function renderVaultView() {
 function setView(viewName) {
   if (!VIEW_TITLES[viewName]) return;
   state.activeView = viewName;
+  document.body.dataset.activeView = viewName;
 
   for (const name of Object.keys(VIEW_TITLES)) {
     const sec = document.getElementById(`view-${name}`);
@@ -3406,6 +3450,8 @@ function syncThemeAria(theme) {
   if (label) label.textContent = isLight ? "Nacht-Modus" : "Tag-Modus";
   document.getElementById("btn-theme-toggle").setAttribute("aria-pressed", String(isLight));
   document.getElementById("btn-mobile-theme").setAttribute("aria-pressed", String(isLight));
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) themeMeta.setAttribute("content", isLight ? "#F6F7F9" : "#0B0D11");
 }
 
 function toggleTheme() {
@@ -3414,6 +3460,9 @@ function toggleTheme() {
   html.setAttribute("data-theme", next);
   localStorage.setItem("edge-theme", next);
   syncThemeAria(next);
+  if (state.activeView === "replay") {
+    renderActiveView();
+  }
 }
 
 function openCommandPalette() {

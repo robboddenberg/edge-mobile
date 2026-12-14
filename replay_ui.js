@@ -65,13 +65,20 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
   if (!ctx) return;
   ctx.scale(dpr, dpr);
 
-  const bg = getCssVar("--bg-canvas", "#0B0D11");
-  const gridCol = getCssVar("--border-hairline", "rgba(255,255,255,0.08)");
-  const txtCol = getCssVar("--text-secondary", "#98A2B3");
-  const posCol = getCssVar("--positive", "#22C58B");
-  const negCol = getCssVar("--negative", "#EF5B67");
+  const bg = getCssVar("--chart-bg", "#080A0F");
+  const gridCol = getCssVar("--chart-grid", "rgba(255,255,255,0.045)");
+  const axisLineCol = getCssVar("--chart-axis-line", "rgba(255,255,255,0.09)");
+  const txtCol = getCssVar("--chart-axis-text", "#7D889D");
+  const posCol = getCssVar("--chart-bull", "#22C58B");
+  const posWickCol = getCssVar("--chart-bull-wick", "rgba(34,197,139,0.68)");
+  const negCol = getCssVar("--chart-bear", "#EF5B67");
+  const negWickCol = getCssVar("--chart-bear-wick", "rgba(239,91,103,0.68)");
   const accCol = getCssVar("--accent", "#4F7CFF");
   const warnCol = getCssVar("--warning", "#E5A035");
+  const vwapCol = getCssVar("--chart-vwap", "#60A5FA");
+  const ibFillCol = getCssVar("--chart-ib-fill", "rgba(79,124,255,0.075)");
+  const asiaCol = getCssVar("--chart-level-asia", "#8B96AA");
+  const pdhlCol = getCssVar("--chart-level-pdhl", "#A8B3C5");
 
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, cssW, cssH);
@@ -119,7 +126,7 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
   const stepX = plotW / Math.max(visible.length, 8);
   const candleW = Math.max(3, Math.min(12, stepX * 0.64));
 
-  // Horizontales Gitter & Preis-Achse rechts
+  // Horizontales Gitter (sanft gestrichelt) & Preis-Achse rechts
   ctx.font = "10px ui-monospace, Menlo, Consolas, monospace";
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
@@ -128,19 +135,30 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
     const y = Math.round(yOf(p)) + 0.5;
     ctx.strokeStyle = gridCol;
     ctx.lineWidth = 1;
+    ctx.setLineDash([2, 4]);
     ctx.beginPath();
     ctx.moveTo(padL, y);
     ctx.lineTo(cssW - padR, y);
     ctx.stroke();
+    ctx.setLineDash([]);
     ctx.fillStyle = txtCol;
     ctx.fillText(p.toFixed(0), cssW - 4, y);
   }
+
+  // Vertikale Trennlinie zur Preis-Achse
+  const axisX = Math.round(cssW - padR) + 0.5;
+  ctx.strokeStyle = axisLineCol;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(axisX, padT);
+  ctx.lineTo(axisX, cssH - padB);
+  ctx.stroke();
 
   // Initial Balance Box (09:30 bis 10:00 ET)
   if (uiState.overlays.ib && lvls.ib_high != null && lvls.ib_low != null) {
     const yH = yOf(Number(lvls.ib_high));
     const yL = yOf(Number(lvls.ib_low));
-    ctx.fillStyle = "rgba(79, 124, 255, 0.09)";
+    ctx.fillStyle = ibFillCol;
     ctx.fillRect(padL, yH, plotW, Math.max(1, yL - yH));
     drawHLine(ctx, yH, padL, cssW - padR, accCol, "IBH", [4, 3], usedLabelYs, padT, cssH - padB);
     drawHLine(ctx, yL, padL, cssW - padR, accCol, "IBL", [4, 3], usedLabelYs, padT, cssH - padB);
@@ -158,17 +176,17 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
     drawOptionalLevel(lvls.eu_low, warnCol, "EUL", [2, 3]);
   }
   if (uiState.overlays.asia) {
-    drawOptionalLevel(lvls.asia_high, "#94A3B8", "AsiaH", [2, 4]);
-    drawOptionalLevel(lvls.asia_low, "#94A3B8", "AsiaL", [2, 4]);
+    drawOptionalLevel(lvls.asia_high, asiaCol, "AsiaH", [2, 4]);
+    drawOptionalLevel(lvls.asia_low, asiaCol, "AsiaL", [2, 4]);
   }
   if (uiState.overlays.pdhl) {
-    drawOptionalLevel(lvls.pdh, "#CBD5E1", "PDH", [6, 3]);
-    drawOptionalLevel(lvls.pdl, "#CBD5E1", "PDL", [6, 3]);
+    drawOptionalLevel(lvls.pdh, pdhlCol, "PDH", [6, 3]);
+    drawOptionalLevel(lvls.pdl, pdhlCol, "PDL", [6, 3]);
   }
 
   // Session-VWAP Linie
   if (uiState.overlays.vwap) {
-    ctx.strokeStyle = "#38BDF8";
+    ctx.strokeStyle = vwapCol;
     ctx.lineWidth = 1.75;
     ctx.setLineDash([]);
     ctx.beginPath();
@@ -190,9 +208,10 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
     const c = Number(b.c);
     const bull = c >= o;
     const col = bull ? posCol : negCol;
+    const wickCol = bull ? posWickCol : negWickCol;
 
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = wickCol;
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.moveTo(cx, yOf(h));
     ctx.lineTo(cx, yOf(l));
@@ -219,6 +238,29 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
       }
     }
   });
+
+  // Aktueller Schlusskurs-Marker rechts auf der Preis-Achse
+  const lastBar = visible[visible.length - 1];
+  if (lastBar) {
+    const lastClose = Number(lastBar.c);
+    const lastBull = lastClose >= Number(lastBar.o);
+    const lastY = Math.max(padT + 8, Math.min(cssH - padB - 8, yOf(lastClose)));
+    const tagH = 16;
+    const tagW = padR - 4;
+    ctx.fillStyle = lastBull ? posCol : negCol;
+    ctx.beginPath();
+    if (ctx.roundRect) {
+      ctx.roundRect(cssW - padR + 2, lastY - tagH / 2, tagW, tagH, 4);
+    } else {
+      ctx.rect(cssW - padR + 2, lastY - tagH / 2, tagW, tagH);
+    }
+    ctx.fill();
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = "bold 9.5px ui-monospace, Menlo, Consolas, monospace";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.fillText(lastClose.toFixed(0), cssW - 5, lastY + 0.5);
+  }
 
   // Order-Vorschau oder Ergebnis-Linien (Entry, SL, TP)
   const orderLines = activeResult || previewOrder;
@@ -273,7 +315,7 @@ export function renderReplayView(container, ctx) {
 
   // Kopf & 3 Sub-Tabs
   const hero = el("section", { class: "card learn-hero-card" }, [
-    el("div", { class: "card-head" }, [
+    el("div", { class: "card-head replay-mobile-hide" }, [
       el("div", {}, [
         el("span", {
           class: "eyebrow",
@@ -478,7 +520,7 @@ export function renderReplayView(container, ctx) {
             class: "tag-chip warn",
             text: `News: ${session.news_events.map((n) => n.title).join(", ")}`,
           })
-        : el("span", { class: "tag-chip", text: "Keine High-Impact-News" }),
+        : null,
     ]),
   ]);
   container.appendChild(modeCard);
@@ -520,6 +562,11 @@ export function renderReplayView(container, ctx) {
     ["pdhl", "PDH/PDL"],
   ];
 
+  if (typeof replayState.showOverlays !== "boolean") {
+    replayState.showOverlays = window.innerWidth > 640;
+  }
+  const activeOverlayCount = overlayDefs.filter(([key]) => Boolean(replayState.overlays[key])).length;
+
   const chartCard = el("section", { class: "card replay-chart-card" }, [
     el("div", { class: "replay-chart-toolbar" }, [
       el("div", { class: "segmented compact" }, [
@@ -545,26 +592,40 @@ export function renderReplayView(container, ctx) {
           },
         }),
       ]),
-      el("span", {
-        class: "mono small replay-clock-badge",
-        text: `${currentCloseDe}${sessionWin.is_dst_mismatch ? " · DST -1 Std." : ""} · ${currentBar ? currentBar.c : ""}`,
-      }),
-    ]),
-    el(
-      "div",
-      { class: "replay-overlay-chips" },
-      overlayDefs.map(([key, lbl]) =>
+      el("div", { class: "replay-toolbar-right" }, [
+        el("span", {
+          class: "mono small replay-clock-badge",
+          text: `${currentCloseDe}${sessionWin.is_dst_mismatch ? " · DST -1 Std." : ""} · ${currentBar ? currentBar.c : ""}`,
+        }),
         el("button", {
           type: "button",
-          class: `chip small-chip ${replayState.overlays[key] ? "is-active" : ""}`,
-          text: lbl,
+          class: `btn btn-sm btn-nowrap${replayState.showOverlays ? " btn-accent-outline" : ""}`,
+          "aria-expanded": String(replayState.showOverlays),
+          text: `Levels (${activeOverlayCount})`,
           onClick: () => {
-            replayState.overlays[key] = !replayState.overlays[key];
+            replayState.showOverlays = !replayState.showOverlays;
             renderReplayView(container, ctx);
           },
-        })
-      )
-    ),
+        }),
+      ]),
+    ]),
+    replayState.showOverlays
+      ? el(
+          "div",
+          { class: "replay-overlay-chips" },
+          overlayDefs.map(([key, lbl]) =>
+            el("button", {
+              type: "button",
+              class: `chip small-chip ${replayState.overlays[key] ? "is-active" : ""}`,
+              text: lbl,
+              onClick: () => {
+                replayState.overlays[key] = !replayState.overlays[key];
+                renderReplayView(container, ctx);
+              },
+            })
+          )
+        )
+      : null,
     el("div", { class: "replay-canvas-wrap" }, [chartCanvas]),
   ]);
 
@@ -597,7 +658,7 @@ export function renderReplayView(container, ctx) {
     }),
     el("button", {
       type: "button",
-      class: `btn ${replayState.orderDirection === "LONG" ? "btn-pos" : "btn-secondary"} thumb-btn`,
+      class: `btn ${replayState.orderDirection === "LONG" ? "btn-pos" : "btn-secondary thumb-long"} thumb-btn`,
       text: "Long",
       disabled: !canPlaceOrder,
       onClick: () => {
@@ -607,7 +668,7 @@ export function renderReplayView(container, ctx) {
     }),
     el("button", {
       type: "button",
-      class: `btn ${replayState.orderDirection === "SHORT" ? "btn-danger" : "btn-secondary"} thumb-btn`,
+      class: `btn ${replayState.orderDirection === "SHORT" ? "btn-danger" : "btn-secondary thumb-short"} thumb-btn`,
       text: "Short",
       disabled: !canPlaceOrder,
       onClick: () => {
