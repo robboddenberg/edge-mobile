@@ -1697,6 +1697,82 @@ function renderBriefingView() {
 
     root.appendChild(heroBriefingCard);
 
+    if (displayed.prev_session_review) {
+      const pr = displayed.prev_session_review;
+      const verdictPillCls =
+        pr.verdict === "ACCURATE"
+          ? "pill-pos"
+          : pr.verdict === "MISSED"
+            ? "pill-neg"
+            : pr.verdict === "PARTIAL"
+              ? "pill-warn"
+              : "pill-neutral";
+      const sessionTypeMap = {
+        TREND_BULL: "Bullischer IB-Ausbruch (Long)",
+        TREND_BEAR: "Bärischer IB-Ausbruch (Short)",
+        FAKEOUT_WHIPSAW: "Fakeout / Whipsaw",
+        INSIDE_IB_CHOP: "Chop innerhalb der IB",
+      };
+      const prevLightMap = { GREEN: "GRÜN", YELLOW: "GELB", RED: "ROT" };
+      const autoRevDetails = el(
+        "details",
+        {
+          class: "panel secondary-focus archive-details",
+          style: "margin-bottom:14px;",
+          ...(window.innerWidth > 640 ? { open: true } : {}),
+        },
+        [
+          el("summary", { class: "panel-head archive-summary" }, [
+            el("h2", {
+              class: "panel-title",
+              text: `Rückblick Vortag (${pr.prev_trading_date} · Auto-Abgleich)`,
+            }),
+            el("span", { class: `pill ${verdictPillCls}`, text: pr.verdict_label }),
+          ]),
+          el("p", { style: "margin:10px 0 10px;", text: pr.summary_text }),
+          el("div", { class: "data-list" }, [
+            pr.prev_traffic_light
+              ? el("div", { class: "data-row" }, [
+                  el("span", { class: "small muted", text: "Vortags-Ampel" }),
+                  el("strong", {
+                    class: "small",
+                    text: prevLightMap[pr.prev_traffic_light] || pr.prev_traffic_light,
+                  }),
+                ])
+              : null,
+            el("div", { class: "data-row" }, [
+              el("span", { class: "small muted", text: "Realer NY-Session-Typ" }),
+              el("strong", { class: "small", text: sessionTypeMap[pr.session_type] || pr.session_type }),
+            ]),
+            el("div", { class: "data-row" }, [
+              el("span", { class: "small muted", text: "IB-Größe / Median-5m / Max-5m" }),
+              el("strong", {
+                class: "small tabular",
+                text: `${pr.ib_size_points ? fmtNum(pr.ib_size_points, "\u00A0Pkt.") : "n/a"} · ${pr.median_5m_range_points ? fmtNum(pr.median_5m_range_points, "\u00A0Pkt.") : "n/a"} · ${pr.max_5m_range_points ? fmtNum(pr.max_5m_range_points, "\u00A0Pkt.") : "n/a"}`,
+              }),
+            ]),
+            el("div", { class: "data-row" }, [
+              el("span", { class: "small muted", text: "Variante-B-Retest im Fenster" }),
+              el("strong", {
+                class: `small ${pr.had_clean_retest_b ? "pos" : "muted"}`,
+                text: pr.had_clean_retest_b ? "Ja (sauberes Fenster)" : "Nein (kein sauberer Retest)",
+              }),
+            ]),
+            pr.levels_touched && pr.levels_touched.length
+              ? el("div", { class: "data-row" }, [
+                  el("span", { class: "small muted", text: "Angelaufene Key-Levels" }),
+                  el("strong", { class: "small", text: pr.levels_touched.join(", ") }),
+                ])
+              : null,
+          ]),
+          pr.learning_note
+            ? el("p", { class: "small muted", style: "margin:10px 0 0;", text: `Lern-Notiz: ${pr.learning_note}` })
+            : null,
+        ]
+      );
+      root.appendChild(autoRevDetails);
+    }
+
     const rightChildren = [];
 
     if (displayed.open_pulse) {
