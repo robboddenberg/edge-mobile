@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="de" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B0D11" />
+  <title>Edge | MNQ Trading Cockpit</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Linke Text-Sidebar (Desktop, inspiriert von Pixlpin & Fey) -->
+    <aside class="sidebar" aria-label="Hauptnavigation">
+      <div class="sidebar-head">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <div class="brand-title">Edge</div>
+            <div class="brand-sub">MNQ Cockpit</div>
+          </div>
+        </div>
+        <button id="btn-command-palette" class="cmd-trigger" type="button" aria-label="Schnellzugriff öffnen">
+          <span>Befehle</span>
+          <kbd>Strg K</kbd>
+        </button>
+      </div>
+
+      <nav class="nav-list" id="desktop-nav">
+        <button class="nav-item is-active" type="button" data-view="briefing">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span class="nav-label">Briefing</span>
+          <kbd>1</kbd>
+        </button>
+        <button class="nav-item" type="button" data-view="live">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span class="nav-label">Live-Sim</span>
+          <kbd>2</kbd>
+        </button>
+        <button class="nav-item" type="button" data-view="backtest">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span class="nav-label">Backtest-Studio</span>
+          <kbd>3</kbd>
+        </button>
+        <button class="nav-item" type="button" data-view="journal">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span class="nav-label">Journal</span>
+          <kbd>4</kbd>
+        </button>
+        <button class="nav-item" type="button" data-view="vault">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span class="nav-label">Stufenplan &amp; Rechner</span>
+          <kbd>5</kbd>
+        </button>
+        <button class="nav-item" type="button" data-view="learn">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span class="nav-label">Lernen &amp; Drills</span>
+          <kbd>6</kbd>
+        </button>
+        <button class="nav-item" type="button" data-view="replay">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span class="nav-label">Replay-Trainer</span>
+          <kbd>7</kbd>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="sidebar-status" id="sidebar-status">
+          <span class="status-label">Instrument</span>
+          <strong class="tabular">MNQ · 2,00&nbsp;$/Pkt.</strong>
+          <span class="status-meta tabular" id="sidebar-today-et">ET wird geladen ...</span>
+        </div>
+
+        <div class="sidebar-controls">
+          <button id="btn-focus-toggle" class="ctrl-btn" type="button" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+            <span>Fokus-Filter</span>
+            <kbd>F</kbd>
+          </button>
+          <button id="btn-theme-toggle" class="ctrl-btn" type="button" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <span id="theme-label">Tag-Modus</span>
+            <kbd>T</kbd>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Kompakte Mobile Top-Bar (< 840px) -->
+    <header class="mobile-topbar">
+      <div class="mobile-brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="mobile-title" id="mobile-view-title">Briefing</span>
+      </div>
+      <div class="mobile-actions">
+        <button id="btn-mobile-cmd" class="icon-btn" type="button" aria-label="Befehlspalette">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+        </button>
+        <button id="btn-mobile-focus" class="icon-btn" type="button" aria-label="Fokus-Filter umschalten" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+        <button id="btn-mobile-theme" class="icon-btn" type="button" aria-label="Tag oder Nacht umschalten" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Hauptarbeitsbereich -->
+    <main class="main-content" id="main-content">
+      <div class="editorial-bar">
+        <p class="editorial-line" id="editorial-status-line">Bereite deinen Handelstag in Ruhe vor.</p>
+        <span class="editorial-meta tabular" id="editorial-clock-line"></span>
+      </div>
+
+      <section id="view-briefing" class="view is-active" aria-labelledby="nav-briefing-title"></section>
+      <section id="view-live" class="view" aria-labelledby="nav-live-title" hidden></section>
+      <section id="view-backtest" class="view" aria-labelledby="nav-backtest-title" hidden></section>
+      <section id="view-journal" class="view" aria-labelledby="nav-journal-title" hidden></section>
+      <section id="view-vault" class="view" aria-labelledby="nav-vault-title" hidden></section>
+      <section id="view-learn" class="view" aria-labelledby="nav-learn-title" hidden></section>
+      <section id="view-replay" class="view" aria-labelledby="nav-replay-title" hidden></section>
+    </main>
+
+    <!-- Fixe Mobile Bottom-Navigation (< 840px) -->
+    <nav class="mobile-bottomnav" id="mobile-nav" aria-label="Mobile Navigation">
+      <button class="mnav-item is-active" type="button" data-view="briefing">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="13" x2="13" y2="13"/></svg>
+        <span>Briefing</span>
+      </button>
+      <button class="mnav-item" type="button" data-view="live">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span>Live-Sim</span>
+      </button>
+      <button class="mnav-item" type="button" data-view="backtest">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg>
+        <span>Backtest</span>
+      </button>
+      <button class="mnav-item" type="button" data-view="journal">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span>Journal</span>
+      </button>
+      <button class="mnav-item" type="button" data-view="vault">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <span>Tresor</span>
+      </button>
+      <button class="mnav-item" type="button" data-view="learn">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+        <span>Lernen</span>
+      </button>
+      <button class="mnav-item" type="button" data-view="replay">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+        <span>Replay</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Strg+K Command Palette -->
+  <dialog id="cmd-dialog" class="modal-dialog" aria-label="Befehlspalette">
+    <div class="cmd-box">
+      <div class="cmd-input-wrap">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+        <input id="cmd-search" type="text" placeholder="Ansicht oder Aktion suchen ..." autocomplete="off" />
+        <button id="cmd-close" class="kbd-close" type="button">Esc</button>
+      </div>
+      <div id="cmd-list" class="cmd-list"></div>
+    </div>
+  </dialog>
+
+  <!-- Ehrlicher 423 Lockout-Override Dialog -->
+  <dialog id="override-dialog" class="modal-dialog" aria-label="Tages-Lockout aktiv">
+    <div class="modal-card">
+      <h2>Tages-Lockout aktiv (1-and-Done)</h2>
+      <p class="muted">
+        Du hast dein erlaubtes Tageslimit bereits erreicht. Ein weiterer Trade verstößt gegen dein Regelwerk, wird serverseitig automatisch als Prozess-Note C gespeichert und setzt deine Disziplin-Streak auf 0 zurück.
+      </p>
+      <label class="field">
+        <span>Ehrliche Begründung (mindestens 10 Zeichen)</span>
+        <textarea id="override-reason-input" rows="3" placeholder="Warum willst du das Tageslimit jetzt brechen?"></textarea>
+      </label>
+      <div class="modal-actions">
+        <button id="override-cancel" class="btn btn-secondary" type="button">Abbrechen (Hände stillhalten)</button>
+        <button id="override-confirm" class="btn btn-danger" type="button">Trotzdem als Note C buchen</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Bestaetigungs-Dialog fuer destruktive Aktionen (CONFIRM / CANCEL Gate) -->
+  <dialog id="confirm-dialog" class="modal-dialog" aria-label="Aktion bestätigen">
+    <div class="modal-card">
+      <h2 id="confirm-title">Löschen bestätigen</h2>
+      <p class="muted" id="confirm-text">Möchtest du diesen Eintrag wirklich endgültig entfernen?</p>
+      <div class="modal-actions">
+        <button id="confirm-cancel" class="btn btn-secondary" type="button">Abbrechen</button>
+        <button id="confirm-ok" class="btn btn-danger" type="button">Endgültig löschen</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Screenshot Lightbox -->
+  <dialog id="lightbox-dialog" class="modal-dialog" aria-label="Screenshot Vorschau">
+    <div class="lightbox-card">
+      <img id="lightbox-img" alt="Trade Screenshot" />
+      <div class="modal-actions">
+        <button id="lightbox-close" class="btn btn-secondary" type="button">Schließen (Esc)</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Toast-Container -->
+  <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "name": "Edge: MNQ Lern- & Trading-Cockpit",
+  "short_name": "Edge",
+  "description": "Ruhiges Editorial-Cockpit für Setup-Akademie, Offline-Backtesting auf echten NQ-Rohdaten, 1-and-Done Schutzschranken und Trading-Journal.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0B0D11",
+  "theme_color": "#0B0D11",
+  "lang": "de",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

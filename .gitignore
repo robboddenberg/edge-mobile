@@ -1,0 +1,12 @@
+# strikter Datenschutz auch im oeffentlichen PWA-Repo
+data/
+secrets/
+.env
+.env.*
+*.bak.*
+*.log
+*.parquet
+edge_mobile_sync_*.json
+edge_review_*.json
+__pycache__/
+.pytest_cache/
