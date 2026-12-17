@@ -1,8 +1,8 @@
 {
-  "id": "74a597bd-a95e-49c7-9121-9883b8dd1fa8",
-  "trading_date": "2026-12-16",
+  "id": "7c5bea73-08bb-43b4-97f5-899f6da8386b",
+  "trading_date": "2026-12-17",
   "phase": "OPEN_PULSE",
-  "generated_at": "2026-12-16T14:35:47.195628Z",
+  "generated_at": "2026-12-17T14:35:43.482136Z",
   "generation_origin": "CLOUD_JOB",
   "data_source": "NQ=F",
   "intraday_available": true,
@@ -10,93 +10,87 @@
   "trends": {
     "monthly": "NEUTRAL",
     "weekly": "NEUTRAL",
-    "daily": "NEUTRAL"
+    "daily": "BULL"
   },
   "levels": {
-    "asia_high": "26363.00",
-    "asia_low": "25811.50",
-    "eu_high": "26424.25",
-    "eu_low": "26209.75",
-    "pdh": "26302.00",
-    "pdl": "25731.50",
-    "last_price": "26365.00",
+    "asia_high": "26885.00",
+    "asia_low": "26500.50",
+    "eu_high": "27064.50",
+    "eu_low": "26803.25",
+    "pdh": "26374.25",
+    "pdl": "25550.00",
+    "last_price": "26955.75",
     "manual_levels": []
   },
-  "atr14_daily_points": "757.77",
-  "premarket_range_points": "612.75",
-  "atr_consumed_pct": "80.86",
-  "atr5m_points": "31.02",
+  "atr14_daily_points": "722.13",
+  "premarket_range_points": "564.00",
+  "atr_consumed_pct": "78.10",
+  "atr5m_points": "29.85",
   "atr5m_stop_status": "CRITICAL_SKIP_RISK",
   "free_space": {
     "long": {
-      "reference_price": "26365.00",
+      "reference_price": "26955.75",
       "nearest_level_name": "EUH",
-      "nearest_level_price": "26424.25",
-      "distance_points": "59.25",
+      "nearest_level_price": "27064.50",
+      "distance_points": "108.75",
       "status": "OPEN"
     },
     "short": {
-      "reference_price": "26365.00",
+      "reference_price": "26955.75",
       "nearest_level_name": "AsiaH",
-      "nearest_level_price": "26363.00",
-      "distance_points": "2.00",
-      "status": "BLOCKED"
+      "nearest_level_price": "26885.00",
+      "distance_points": "70.75",
+      "status": "OPEN"
     }
   },
-  "trigger_sentence": "Wenn heute Rote Ampel aktiv ist, dann ab 16:05 MEZ konsequent keine Orders setzen und den Tag direkt als bewussten No-Trade-Sieg loggen.",
-  "news_events": [
-    {
-      "time_et": "14:00",
-      "title": "FOMC Zinsentscheid & Pressekonferenz",
-      "impact": "HIGH",
-      "source": "SEED"
-    }
-  ],
-  "traffic_light": "RED",
+  "trigger_sentence": "Wenn ab 16:05 MEZ der 5m-Ausbruch ueber IBH ueber VWAP bestaetigt wird, dann Long-Fokus (Platz nach oben bis EUH: +108.75 Pkt.); bei Stop > 25 Pkt. bis 17:45 MEZ SKIP. Achtung: 5m-ATR bei 29.85 Pkt. (hohe SKIP-Gefahr > 25 Pkt.).",
+  "news_events": [],
+  "traffic_light": "YELLOW",
   "traffic_light_reasons": [
-    "High-Impact US-Termin aktiv: FOMC Zinsentscheid & Pressekonferenz (20:00 Uhr).",
-    "Bereits 80.86 % der 14-Tage-ATR vor US-Open verbraucht (Warnschwelle 70.00 %)."
+    "Bereits 78.10 % der 14-Tage-ATR vor US-Open verbraucht (Warnschwelle 70.00 %)."
   ],
-  "expectation_text": "Hohe News-Volatilität erwartet. Schutzschranke aktiv: Hände stillhalten und als No-Trade-Sieg loggen.",
+  "expectation_text": "Erhöhte Vorsicht für die NY-Session. Nur perfekte A+ Setups im 12 bis 25 Punkte Stop-Korridor zulassen.",
   "open_pulse": null,
   "prev_session_review": {
-    "prev_trading_date": "2026-12-15",
-    "prev_briefing_id": "0591b42b-880d-4ffb-a2fc-5bc6dcc7ebe2",
-    "prev_traffic_light": "GREEN",
+    "prev_trading_date": "2026-12-16",
+    "prev_briefing_id": "74a597bd-a95e-49c7-9121-9883b8dd1fa8",
+    "prev_traffic_light": "RED",
     "prev_trends": {
       "monthly": "NEUTRAL",
       "weekly": "NEUTRAL",
       "daily": "NEUTRAL"
     },
-    "prev_atr5m_points": "37.66",
+    "prev_atr5m_points": "31.02",
     "prev_atr5m_stop_status": "CRITICAL_SKIP_RISK",
-    "prev_atr_consumed_pct": "41.96",
+    "prev_atr_consumed_pct": "80.86",
     "session_type": "FAKEOUT_WHIPSAW",
-    "ib_high": "26544.00",
-    "ib_low": "26303.25",
-    "ib_size_points": "240.75",
+    "ib_high": "26418.00",
+    "ib_low": "26177.75",
+    "ib_size_points": "240.25",
     "ib_break_direction": "SHORT",
     "had_clean_retest_b": true,
-    "vwap_close_side": "BELOW",
-    "median_5m_range_points": "69.00",
-    "max_5m_range_points": "150.25",
+    "vwap_close_side": "ABOVE",
+    "median_5m_range_points": "73.00",
+    "max_5m_range_points": "139.25",
     "levels_touched": [
+      "PDH",
+      "EUH",
       "EUL",
-      "AsiaL"
+      "AsiaH"
     ],
-    "verdict": "MISSED",
-    "verdict_label": "Abweichung (Fakeout trotz Grün)",
-    "summary_text": "Vortag 2026-12-15 war GRÜN, die reale NY-Session kippte jedoch in einen Fakeout / zweiseitiger Whipsaw (IB 240.75 Pkt., Max-5m 150.25 Pkt.).",
-    "learning_note": "Scanner Variante B: 0 regelkonforme Setups im Fenster (No-Trade mathematisch optimal). Gefiltert (B): 4x Stop > 25 Pkt.. Hohe Real-Volatilität (Median-5m 69.00 Pkt. > 25 Pkt.): Stop-Korridor war kaum spielbar (SKIP-Umfeld).",
+    "verdict": "ACCURATE",
+    "verdict_label": "Treffer (Schutz bestätigt)",
+    "summary_text": "Vortag 2026-12-16 war ROT. Die reale NY-Session bestätigte die Schutzregel mit Fakeout / zweiseitiger Whipsaw und bis zu 139.25 Pkt. pro 5m-Kerze.",
+    "learning_note": "Scanner (Rote Ampel, Handelsverbot): theoretisch 0x B / 0x A. Gefiltert (B): 1x Stop > 25 Pkt.. Hohe Real-Volatilität (Median-5m 73.00 Pkt. > 25 Pkt.): Stop-Korridor war kaum spielbar (SKIP-Umfeld).",
     "setup_scan": {
       "variant_b_count": 0,
       "variant_a_count": 0,
       "variant_b_first_outcome": null,
       "variant_a_first_outcome": null,
-      "filtered_stop_too_wide_count": 4,
+      "filtered_stop_too_wide_count": 1,
       "filtered_stop_too_tight_count": 0,
       "filtered_obstacle_count": 0,
-      "filtered_red_day": false,
+      "filtered_red_day": true,
       "opportunities": []
     }
   },
