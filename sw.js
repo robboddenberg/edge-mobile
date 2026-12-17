@@ -1,4 +1,4 @@
-const CACHE_NAME = "edge-shell-v11";
+const CACHE_NAME = "edge-shell-v12";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
@@ -9,6 +9,7 @@ const SHELL_ASSETS = [
   "./sm2.js",
   "./learn_data.js",
   "./learn_data_orb15.js",
+  "./learn_data_mr.js",
   "./learn_ui.js",
   "./replay_engine.js",
   "./replay_ui.js",

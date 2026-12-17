@@ -43,6 +43,14 @@ const DIAG_LABELS = {
   NEWS_1000_VIOLATION: "Einstieg vor 10:00-ET-High-News (Note C)",
   FREE_SPACE_OK: "Freiraum >= 1,5 R OK",
   OBSTACLE_TOO_CLOSE: "Hindernis < 1,5 R entfernt",
+  VWAP_MAGNET_OK: "VWAP-Magnet-Richtung OK",
+  NO_VWAP_MAGNET: "Gegen VWAP-Magnet (Note C)",
+  IB_FAKEOUT_CONFIRMED: "IB-Fakeout zurück in IB bestätigt",
+  NO_IB_FAKEOUT: "Kein bestätigter IB-Fakeout",
+  WALL_REJECT_CONFIRMED: "Wand-Abweisung (PDH/PDL/EU/Asia) bestätigt",
+  NO_WALL_REJECT: "Kein Wand-Kontakt (<= 3 Pkt.)",
+  VWAP_SPACE_OK: "VWAP-Abstand >= 1,0 R OK",
+  VWAP_TOO_CLOSE: "VWAP < 1,0 R entfernt (zu nah)",
 };
 
 const MARKET_DAY_CHIPS = ["Trend-Tag", "IB-Fakeout", "Chop / Seitwärts", "Runaway", "News-Volatil"];
@@ -1268,7 +1276,10 @@ export function renderReplayView(container, ctx) {
 
   // Live-Coach-Assistent (streng NUR im Coach-Modus!)
   if (!isBlind && !replayState.lastResult && !replayState.pendingNoTrade && currentBar) {
+    const isMr = playbookSpec.id === "mean_reversion";
     const aboveVwap = Number(currentBar.c) >= Number(currentBar.vwap);
+    const strictlyAboveVwap = Number(currentBar.c) > Number(currentBar.vwap);
+    const strictlyBelowVwap = Number(currentBar.c) < Number(currentBar.vwap);
     const rngH = isOrb
       ? (orbLevelsNow ? Number(orbLevelsNow.or_high) : null)
       : (session.levels.ib_high ? Number(session.levels.ib_high) : null);
@@ -1289,22 +1300,55 @@ export function renderReplayView(container, ctx) {
     const winStartDe = etClockToBerlin(session.trading_date, playbookSpec.entry_start_et);
     const winEndDe = etClockToBerlin(session.trading_date, playbookSpec.time_stop_et);
 
+    const vwapDistPts = Math.abs(Number(currentBar.c) - Number(currentBar.vwap)).toFixed(1).replace(".", ",");
+    const prevBarNow = replayState.revealedIndex > 0 ? bars[replayState.revealedIndex - 1] : null;
+    const hasMrShortFakeoutNow =
+      isMr &&
+      rngH !== null &&
+      (Number(currentBar.h) > rngH || (prevBarNow && prevBarNow.t >= "10:00" && Number(prevBarNow.c) > rngH)) &&
+      Number(currentBar.c) < rngH &&
+      Number(currentBar.c) < Number(currentBar.o);
+    const hasMrLongFakeoutNow =
+      isMr &&
+      rngL !== null &&
+      (Number(currentBar.l) < rngL || (prevBarNow && prevBarNow.t >= "10:00" && Number(prevBarNow.c) < rngL)) &&
+      Number(currentBar.c) > rngL &&
+      Number(currentBar.c) > Number(currentBar.o);
+
     container.appendChild(
       el("section", { class: "card coach-hint-card secondary-panel" }, [
         el("span", { class: "eyebrow", text: `Geführter Coach (${playbookSpec.short_label}) · in Blind-Prüfung deaktiviert` }),
         el("div", { class: "learn-context-chips" }, [
-          el("span", {
-            class: `tag-chip ${aboveVwap ? "pos" : "neg"}`,
-            text: aboveVwap ? "Kurs über VWAP (Long-Zone)" : "Kurs unter VWAP (Short-Zone)",
-          }),
-          el("span", {
-            class: "tag-chip",
-            text: hadLongBreak
-              ? `5m-Close über ${rngTag}H erfolgt`
-              : hadShortBreak
-                ? `5m-Close unter ${rngTag}L erfolgt`
-                : `Noch kein 5m-${rngTag}-Ausbruch`,
-          }),
+          isMr
+            ? el("span", {
+                class: `tag-chip ${strictlyAboveVwap ? "warn" : strictlyBelowVwap ? "pos" : ""}`,
+                text: strictlyAboveVwap
+                  ? `Kurs über VWAP (+${vwapDistPts} Pkt. · Short-Fade zum VWAP)`
+                  : strictlyBelowVwap
+                    ? `Kurs unter VWAP (-${vwapDistPts} Pkt. · Long-Fade zum VWAP)`
+                    : "Kurs direkt am VWAP (kein Magnet-Raum)",
+              })
+            : el("span", {
+                class: `tag-chip ${aboveVwap ? "pos" : "neg"}`,
+                text: aboveVwap ? "Kurs über VWAP (Long-Zone)" : "Kurs unter VWAP (Short-Zone)",
+              }),
+          isMr
+            ? el("span", {
+                class: `tag-chip ${hasMrShortFakeoutNow || hasMrLongFakeoutNow ? "pos" : ""}`,
+                text: hasMrShortFakeoutNow
+                  ? "IB-Fakeout Short erkannt (Close zurück < IBH)"
+                  : hasMrLongFakeoutNow
+                    ? "IB-Fakeout Long erkannt (Close zurück > IBL)"
+                    : "IBH/IBL & Wände (PDH/PDL/EU/Asia) auf Abweisung prüfen",
+              })
+            : el("span", {
+                class: "tag-chip",
+                text: hadLongBreak
+                  ? `5m-Close über ${rngTag}H erfolgt`
+                  : hadShortBreak
+                    ? `5m-Close unter ${rngTag}L erfolgt`
+                    : `Noch kein 5m-${rngTag}-Ausbruch`,
+              }),
           is1000NewsBlockedNow
             ? el("span", {
                 class: "tag-chip neg",
@@ -1600,7 +1644,7 @@ export function renderReplayView(container, ctx) {
           (res.diagnostics || []).map((d) =>
             el("span", {
               class: `tag-chip ${
-                d.includes("VIOLATION") || d.includes("EXCEEDS") || d.includes("COUNTER")
+                d.includes("VIOLATION") || d.includes("EXCEEDS") || d.includes("COUNTER") || d === "NO_VWAP_MAGNET"
                   ? "neg"
                   : d.includes("OK") || d.includes("CONFIRMED") || d.includes("CORRIDOR") || d.includes("ALIGNED")
                     ? "pos"

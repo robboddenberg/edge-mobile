@@ -13,6 +13,7 @@ export const HARD_VIOLATION_DIAGNOSTICS = new Set([
   "RED_DAY_VIOLATION",
   "COUNTER_VWAP",
   "NEWS_1000_VIOLATION",
+  "NO_VWAP_MAGNET",
 ]);
 
 /** Berechnet 15m Opening Range (09:30..09:45 ET) streng aus den 3 abgeschlossenen 5m-Kerzen (0 % Look-Ahead). */
@@ -392,8 +393,14 @@ export function evaluateReplayTrade(session, req, config = {}) {
   const entryOH = priceToHundredths(entryBar.o);
   const entryH = priceToHundredths(entryBar.c);
   const vwapH = priceToHundredths(entryBar.vwap);
-  const vwapAligned = isLong ? entryH >= vwapH : entryH <= vwapH;
-  diagnostics.push(vwapAligned ? "VWAP_ALIGNED" : "COUNTER_VWAP");
+  const isMrSetup = setupCode === "MR_IB_FAKEOUT" || setupCode === "MR_VWAP_FADE";
+  if (isMrSetup) {
+    const vwapMagnetOk = isLong ? entryH < vwapH : entryH > vwapH;
+    diagnostics.push(vwapMagnetOk ? "VWAP_MAGNET_OK" : "NO_VWAP_MAGNET");
+  } else {
+    const vwapAligned = isLong ? entryH >= vwapH : entryH <= vwapH;
+    diagnostics.push(vwapAligned ? "VWAP_ALIGNED" : "COUNTER_VWAP");
+  }
 
   const candleConfirmed = isLong ? entryH > entryOH : entryH < entryOH;
   const retestZoneH = 1000; // 10,00 Punkte Retest-/Pullback-Zone
@@ -488,6 +495,58 @@ export function evaluateReplayTrade(session, req, config = {}) {
       );
       if (has1000High) diagnostics.push("NEWS_1000_VIOLATION");
     }
+  } else if (setupCode === "MR_IB_FAKEOUT") {
+    const ibHigh = session.levels && session.levels.ib_high;
+    const ibLow = session.levels && session.levels.ib_low;
+    const prevBar = idx > 0 ? bars[idx - 1] : null;
+    let fakeoutOk = false;
+    if (!isLong && ibHigh != null) {
+      const ibHighH = priceToHundredths(ibHigh);
+      const upSweep =
+        priceToHundredths(entryBar.h) > ibHighH ||
+        (prevBar !== null && prevBar.t >= "10:00" && priceToHundredths(prevBar.c) > ibHighH);
+      fakeoutOk = upSweep && entryH < ibHighH;
+    } else if (isLong && ibLow != null) {
+      const ibLowH = priceToHundredths(ibLow);
+      const dnSweep =
+        priceToHundredths(entryBar.l) < ibLowH ||
+        (prevBar !== null && prevBar.t >= "10:00" && priceToHundredths(prevBar.c) < ibLowH);
+      fakeoutOk = dnSweep && entryH > ibLowH;
+    }
+    diagnostics.push(fakeoutOk ? "IB_FAKEOUT_CONFIRMED" : "NO_IB_FAKEOUT");
+    diagnostics.push(candleConfirmed ? "CONFIRMATION_CANDLE_OK" : "NO_CONFIRMATION_CANDLE");
+    const distToVwapH = isLong ? vwapH - entryH : entryH - vwapH;
+    const minVwapSpaceH = stopTicks * 25;
+    diagnostics.push(distToVwapH >= minVwapSpaceH ? "VWAP_SPACE_OK" : "VWAP_TOO_CLOSE");
+  } else if (setupCode === "MR_VWAP_FADE") {
+    const wallTolH = 300;
+    let wallRejectOk = false;
+    if (!isLong) {
+      const highWalls = [
+        session.levels && session.levels.pdh,
+        session.levels && session.levels.eu_high,
+        session.levels && session.levels.asia_high,
+      ]
+        .filter((lvl) => lvl != null)
+        .map((lvl) => priceToHundredths(lvl));
+      const barHiH = priceToHundredths(entryBar.h);
+      wallRejectOk = highWalls.some((lw) => barHiH >= lw - wallTolH && entryH < lw);
+    } else {
+      const lowWalls = [
+        session.levels && session.levels.pdl,
+        session.levels && session.levels.eu_low,
+        session.levels && session.levels.asia_low,
+      ]
+        .filter((lvl) => lvl != null)
+        .map((lvl) => priceToHundredths(lvl));
+      const barLoH = priceToHundredths(entryBar.l);
+      wallRejectOk = lowWalls.some((lw) => barLoH <= lw + wallTolH && entryH > lw);
+    }
+    diagnostics.push(wallRejectOk ? "WALL_REJECT_CONFIRMED" : "NO_WALL_REJECT");
+    diagnostics.push(candleConfirmed ? "CONFIRMATION_CANDLE_OK" : "NO_CONFIRMATION_CANDLE");
+    const distToVwapH = isLong ? vwapH - entryH : entryH - vwapH;
+    const minVwapSpaceH = stopTicks * 25;
+    diagnostics.push(distToVwapH >= minVwapSpaceH ? "VWAP_SPACE_OK" : "VWAP_TOO_CLOSE");
   }
 
   if (stopTicks > cfg.stop_max_ticks) diagnostics.push("STOP_EXCEEDS_MAX");
@@ -535,6 +594,9 @@ export function evaluateReplayTrade(session, req, config = {}) {
     diagnostics.includes("NO_IB_RETEST") ||
     diagnostics.includes("NO_ORB_CLOSE") ||
     diagnostics.includes("NO_ORB_RETEST") ||
+    diagnostics.includes("NO_IB_FAKEOUT") ||
+    diagnostics.includes("NO_WALL_REJECT") ||
+    diagnostics.includes("VWAP_TOO_CLOSE") ||
     diagnostics.includes("NO_VWAP_PULLBACK") ||
     diagnostics.includes("NO_CONFIRMATION_CANDLE") ||
     diagnostics.includes("OBSTACLE_TOO_CLOSE") ||
@@ -549,6 +611,7 @@ export function evaluateReplayTrade(session, req, config = {}) {
     "RED_DAY_VIOLATION",
     "COUNTER_VWAP",
     "NEWS_1000_VIOLATION",
+    "NO_VWAP_MAGNET",
   ].filter((w) => diagnostics.includes(w));
   const sourceOrigin = req.replay_mode === "BLIND" ? "REPLAY_BLIND" : "REPLAY_COACH";
   const entryTimeEt = add5MinHHMM(entryBar.t);

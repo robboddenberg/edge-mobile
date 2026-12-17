@@ -16,6 +16,14 @@ import {
   ORB15_LEARN_MODULES,
   ORB15_TIMEFRAME_MATRIX,
 } from "./learn_data_orb15.js";
+import {
+  MR_DRILL_CARDS,
+  MR_DRILL_CATEGORY_LABELS,
+  MR_GLOSSARY,
+  MR_INDICATOR_GUIDE,
+  MR_LEARN_MODULES,
+  MR_TIMEFRAME_MATRIX,
+} from "./learn_data_mr.js";
 import { DEFAULT_PLAYBOOK_ID, getPlaybookSpec } from "./playbooks.js";
 import {
   buildDueDrillQueue,
@@ -34,6 +42,16 @@ function getCurriculumForPlaybook(playbookId) {
       indicators: ORB15_INDICATOR_GUIDE,
       mtf: ORB15_TIMEFRAME_MATRIX,
       glossary: ORB15_GLOSSARY,
+    };
+  }
+  if (playbookId === "mean_reversion") {
+    return {
+      modules: MR_LEARN_MODULES,
+      drills: MR_DRILL_CARDS,
+      categoryLabels: MR_DRILL_CATEGORY_LABELS,
+      indicators: MR_INDICATOR_GUIDE,
+      mtf: MR_TIMEFRAME_MATRIX,
+      glossary: MR_GLOSSARY,
     };
   }
   return {
@@ -310,6 +328,71 @@ export function buildLearnSvgVisual(visualType) {
         fill: "var(--negative)",
         "font-size": "10",
         "font-weight": "700",
+      })
+    );
+  } else if (visualType === "mr_vwap_magnet") {
+    hLine(72, "#38BDF8", "Session-VWAP (Magnet)");
+    children.push(drawCandle(88, 34, 24, 52, 46, false));
+    children.push(
+      svgText(104, 42, "Short ÜBER VWAP (>= 1,0 R)", {
+        fill: "var(--negative)",
+        "font-size": "9.5",
+        "font-weight": "700",
+      })
+    );
+    children.push(drawCandle(88, 114, 96, 122, 102, true));
+    children.push(
+      svgText(104, 112, "Long UNTER VWAP (>= 1,0 R)", {
+        fill: "var(--positive)",
+        "font-size": "9.5",
+        "font-weight": "700",
+      })
+    );
+  } else if (visualType === "mr_wall_reject") {
+    hLine(34, "#CBD5E1", "Wand (PDH / EUH / AsiaH)", "4 4");
+    hLine(104, "#38BDF8", "VWAP (Ziel-Magnet)");
+    children.push(drawCandle(96, 56, 42, 62, 44, true));
+    children.push(drawCandle(136, 44, 30, 60, 54, false));
+    children.push(
+      svgText(158, 56, "Wand-Abweisung (<= 3 Pkt.)", {
+        fill: "var(--warning)",
+        "font-size": "9.5",
+        "font-weight": "700",
+      })
+    );
+    children.push(
+      svgText(158, 74, "Close < Wand -> Fade zum VWAP", {
+        fill: "var(--positive)",
+        "font-size": "9.5",
+        "font-weight": "700",
+      })
+    );
+  } else if (visualType === "mr_stop_too_wide") {
+    hLine(58, "var(--accent)", "IBH / ORH");
+    children.push(drawCandle(112, 32, 20, 102, 92, false));
+    children.push(
+      svgEl("line", {
+        x1: 112,
+        y1: 20,
+        x2: 112,
+        y2: 92,
+        stroke: "var(--negative)",
+        "stroke-width": "2.4",
+        "stroke-dasharray": "3 2",
+      })
+    );
+    children.push(
+      svgText(134, 48, "Stop > 30 Pkt. (Pflicht-SKIP!)", {
+        fill: "var(--negative)",
+        "font-size": "10.5",
+        "font-weight": "800",
+      })
+    );
+    children.push(
+      svgText(134, 68, "Korridor: 12 bis max. 30 Pkt.", {
+        fill: "var(--text-secondary)",
+        "font-size": "9.5",
+        "font-weight": "600",
       })
     );
   } else if (visualType === "red_news" || visualType === "yellow_atr") {
@@ -843,7 +926,7 @@ function renderDrillsSection(container, ctx, progress, curriculum) {
       el("div", { class: `learn-feedback-box ${isRight ? "is-pos" : "is-neg"}` }, [
         el("strong", { text: isRight ? "Saubere Entscheidung!" : "Regel-Check beachten!" }),
         el("p", { text: card.explanation }),
-        el("span", { class: "small muted", text: `Regel-Anker: ${card.ruleRef}` }),
+        card.ruleRef ? el("span", { class: "small muted", text: `Regel-Anker: ${card.ruleRef}` }) : null,
       ])
     );
 

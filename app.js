@@ -2005,6 +2005,24 @@ function renderBriefingView() {
                   ]);
                 })()
               : null,
+            pr.setup_scan && pr.setup_scan.by_playbook && pr.setup_scan.by_playbook.mean_reversion
+              ? (() => {
+                  const msc = pr.setup_scan.by_playbook.mean_reversion;
+                  const mf = msc.primary_first_outcome || msc.control_first_outcome;
+                  const mfTxt = mf && !msc.filtered_red_day
+                    ? ` · 1. Chance ${etTimeToBerlin(pr.prev_trading_date, mf.entry_time_et)} Uhr ${mf.direction} (${mf.exit_reason} ${fmtNum(mf.net_r_2_0, "\u00A0R")})`
+                    : "";
+                  return el("div", { class: "data-row" }, [
+                    el("span", { class: "small muted", text: "Mean Reversion Scanner (Vortag)" }),
+                    el("strong", {
+                      class: "small tabular",
+                      text: msc.filtered_red_day
+                        ? `Rote Ampel · theoretisch ${msc.primary_count}x Fakeout / ${msc.control_count}x Wand`
+                        : `IB-Fakeout: ${msc.primary_count}x · Wand-Fade: ${msc.control_count}x${mfTxt}`,
+                    }),
+                  ]);
+                })()
+              : null,
           ]),
           pr.learning_note
             ? el("p", { class: "small muted", style: "margin:10px 0 0;", text: `Lern-Notiz: ${pr.learning_note}` })

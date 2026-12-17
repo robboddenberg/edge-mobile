@@ -72,6 +72,36 @@ export const ORB_15M_DRILL_IDS = [
   "orb_drill_light_03",
 ];
 
+export const MR_MODULE_IDS = [
+  "mr_mod_01_logic",
+  "mr_mod_02_vwap_magnet",
+  "mr_mod_03_ib_fakeout",
+  "mr_mod_04_wall_reject",
+  "mr_mod_05_stop_regime",
+  "mr_mod_06_decision_tree",
+];
+
+export const MR_DRILL_IDS = [
+  "mr_drill_fakeout_01",
+  "mr_drill_fakeout_02",
+  "mr_drill_fakeout_03",
+  "mr_drill_wall_01",
+  "mr_drill_wall_02",
+  "mr_drill_wall_03",
+  "mr_drill_magnet_01",
+  "mr_drill_magnet_02",
+  "mr_drill_magnet_03",
+  "mr_drill_stop_01",
+  "mr_drill_stop_02",
+  "mr_drill_stop_03",
+  "mr_drill_trend_01",
+  "mr_drill_trend_02",
+  "mr_drill_trend_03",
+  "mr_drill_light_01",
+  "mr_drill_light_02",
+  "mr_drill_light_03",
+];
+
 export const PLAYBOOK_REGISTRY = {
   ib_retest_30m: {
     id: "ib_retest_30m",
@@ -129,30 +159,30 @@ export const PLAYBOOK_REGISTRY = {
   },
   mean_reversion: {
     id: "mean_reversion",
-    name: "Mean Reversion (IB-Fakeout & VWAP)",
+    name: "Mean Reversion (IB-Fakeout & Wand-Fade)",
     short_label: "Mean Reversion",
-    status: "coming_soon",
-    tagline: "Kommt in Session 2: Fehlausbrüche an der IB und geordnete Rückkehr zum VWAP",
+    status: "active",
+    tagline: "Gescheiterte IB-Ausbrüche und Wand-Abweisungen (PDH/PDL/EU/Asia) zurück Richtung VWAP-Magnet",
     primary_setup: "MR_IB_FAKEOUT",
     primary_setup_label: "IB-Fakeout-Fade (Haupt)",
     control_setup: "MR_VWAP_FADE",
-    control_setup_label: "VWAP-Extreme-Fade (Kontrolle)",
+    control_setup_label: "Wand-Abweisung zum VWAP (Kontrolle)",
     allowed_setups: ["MR_IB_FAKEOUT", "MR_VWAP_FADE", "OTHER"],
     replay_setups: ["MR_IB_FAKEOUT", "MR_VWAP_FADE"],
     stop_min_ticks: 48,
     stop_max_ticks: 120,
     stop_min_points: 12,
     stop_max_points: 30,
-    default_rr: "1.5",
+    default_rr: "2.0",
     range_start_et: "09:30",
     range_end_et: "10:00",
     range_label: "IB 30m",
-    entry_start_et: "10:05",
+    entry_start_et: "10:00",
     entry_end_et: "11:25",
     time_stop_et: "11:45",
     has_1000_news_guard: false,
-    mandatory_module_ids: [],
-    mandatory_drill_ids: [],
+    mandatory_module_ids: MR_MODULE_IDS,
+    mandatory_drill_ids: MR_DRILL_IDS,
   },
 };
 
@@ -222,7 +252,7 @@ export function formatSetupLabel(setupCode) {
     case "MR_IB_FAKEOUT":
       return "IB-Fakeout-Fade";
     case "MR_VWAP_FADE":
-      return "VWAP-Extreme-Fade";
+      return "Wand-Abweisung zum VWAP";
     default:
       return "Sonstiges";
   }

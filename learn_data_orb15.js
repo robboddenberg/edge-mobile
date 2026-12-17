@@ -418,6 +418,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Kein Ausbruch (Fakeout-Docht), abwarten", "Sofort Long als Direkt-Break", "Sofort Short gegen die Range", "Auf 1m umschalten"],
     correctIndex: 0,
     explanation: "Ohne vollen 5m-Kerzenschluss außerhalb der OR-Box gibt es keinen bestätigten Ausbruch.",
+    ruleRef: "ORB Modul 03 · Voller 5m-Close außerhalb ORH/ORL",
   },
   {
     id: "orb_drill_fakeout_02",
@@ -425,11 +426,12 @@ export const ORB15_DRILL_CARDS = [
     title: "Ausbruch über ORH, aber unter VWAP",
     light: "GREEN",
     contextChips: ["09:50 ET", "Close > ORH", "VWAP +14 Pkt. darüber"],
-    visualType: "fakeout_reclaim",
+    visualType: "counter_vwap",
     prompt: "Die 09:50-Kerze schließt 8 Punkte über ORH, der Session-VWAP liegt jedoch noch 14 Punkte darüber. Ist ein ORB-Long erlaubt?",
     options: ["Nein, unter VWAP ist Long verboten (Note C)", "Ja, ORH-Close reicht allein", "Ja, mit halbem Ziel", "Ja, als Kontroll-Setup"],
     correctIndex: 0,
     explanation: "Gegen den Session-VWAP zu handeln verstößt gegen den harten Richtungsfilter (COUNTER_VWAP).",
+    ruleRef: "ORB Modul 03 · Session-VWAP Richtungsfilter (Note C)",
   },
   {
     id: "orb_drill_fakeout_03",
@@ -442,6 +444,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Setup verworfen (Fehlausbruch), kein Trade", "Long kaufen, weil es billiger ist", "Stop verdoppeln und abwarten", "Ohne Stop testen"],
     correctIndex: 0,
     explanation: "Ein gescheiterter Retest mit Rückfall unter VWAP und tief in die Range entwertet den Long-Ausbruch komplett.",
+    ruleRef: "ORB Modul 04 · Bestätigter Retest außerhalb OR-Box",
   },
   {
     id: "orb_drill_news_01",
@@ -454,6 +457,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Nein, harter 10:00-ET-News-Schutz: kein Einstieg vor 10:00 ET", "Ja, 10 Minuten reichen bis zum Ziel", "Ja, wenn ich den Stop enger ziehe", "Ja, weil Ampel Gelb ist"],
     correctIndex: 0,
     explanation: "Vor High-Impact-News um 10:00 ET sind ORB-Einstiege strikt blockiert (NEWS_1000_VIOLATION = Note C).",
+    ruleRef: "ORB Modul 02 · Harter 10:00-ET-News-Schutz (Note C)",
   },
   {
     id: "orb_drill_news_02",
@@ -466,6 +470,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Ja, nach 10:00 ET ist der News-Block vorbei und alle Kriterien passen", "Nein, an 10:00-News-Tagen gilt ganztägiges Verbot", "Nur als Short erlaubt", "Erst ab 11:30 ET"],
     correctIndex: 0,
     explanation: "Gelbe 10:00-ET-News sperren nur das Vorlauf-Fenster vor 10:00 ET. Danach gilt der reguläre 5-Punkte-Check.",
+    ruleRef: "ORB Modul 02 · Einstieg ab 10:00 ET nach News-Release",
   },
   {
     id: "orb_drill_news_03",
@@ -478,6 +483,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Nein, ohne 10:00-News ist das ORB-Fenster ab 09:45 ET offen", "Ja, man muss immer auf 10:00 ET warten", "Erst ab 10:30 ET", "Nur bei 1,5:1 CRV"],
     correctIndex: 0,
     explanation: "Genau das ist der Vorteil von ORB 15m: An normalen Tagen ohne 10:00-News startet dein Fenster bereits um 09:45 ET.",
+    ruleRef: "ORB Modul 02 · ORB-Fenster 09:45 bis 11:00 ET",
   },
   {
     id: "orb_drill_stop_01",
@@ -490,6 +496,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Ja, ORB 15m erlaubt exakt 12 bis 30 Punkte Struktur-Stop", "Nein, über 25 Pkt. ist auch bei ORB Note C", "Nein, der Stop muss auf 20 Pkt. gekürzt werden", "Nur bei 2 Kontrakten erlaubt"],
     correctIndex: 0,
     explanation: "Im ORB-15m-Playbook liegt der datenbasierte Korridor bei 12 bis 30 Punkten (48 bis 120 Ticks).",
+    ruleRef: "ORB Modul 05 · Stop-Korridor 12 bis 30 Pkt.",
   },
   {
     id: "orb_drill_stop_02",
@@ -497,11 +504,12 @@ export const ORB15_DRILL_CARDS = [
     title: "38-Punkte-Stop bei wilder Eröffnungskerze",
     light: "GREEN",
     contextChips: ["09:45 ET", "Stop 38,00 Pkt.", "76 USD Risiko"],
-    visualType: "stop_too_wide",
+    visualType: "mr_stop_too_wide",
     prompt: "Die 09:45-Ausbruchskerze ist 34 Punkte groß. Mit 4 Pkt. Puffer liegt der Struktur-Stop bei 38,00 Punkten. Wie reagierst du korrekt?",
     options: ["Pflicht-SKIP (> 30 Pkt.), ruhig auf einen kleineren Retest warten", "Den Stop künstlich auf 29 Pkt. mitten in die Kerze schieben", "Trotzdem mit 38 Pkt. handeln", "Auf 1:1 Ziel reduzieren"],
     correctIndex: 0,
     explanation: "Über 30 Punkte ist im ORB-15m-Playbook ein harter Pflicht-SKIP. Niemals den Struktur-Stop willkürlich verengen.",
+    ruleRef: "ORB Modul 05 · Harter Stop-Deckel 30,00 Pkt. (Note C)",
   },
   {
     id: "orb_drill_stop_03",
@@ -514,6 +522,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Normales 5m-MNQ-Rauschen fegt Stops < 12 Pkt. sofort weg und Gebühren fressen zu viel R", "Unter 12 Pkt. sind keine Orders möglich", "Der Gewinn wird dadurch kleiner", "Nur für Shorts verboten"],
     correctIndex: 0,
     explanation: "Unter 12 Punkten Stop-Distanz ist das Rausch- und Gebührenverhältnis im MNQ strukturell schlecht.",
+    ruleRef: "ORB Modul 05 · Mindest-Stop 12,00 Pkt. (48 Ticks)",
   },
   {
     id: "orb_drill_space_01",
@@ -526,6 +535,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Nein, 25 / 25 = 1,00 R Raum (< 1,5 R Pflicht), also SKIP", "Ja, 1,00 R Platz reicht", "Ja, PDH wird beim ORB immer durchbrochen", "Ja, wenn RVOL > 1,2"],
     correctIndex: 0,
     explanation: "Für mindestens 1,5 R Freiraum bräuchtest du bei 25 Pkt. Stop mindestens 37,50 Punkte Abstand bis zum PDH.",
+    ruleRef: "ORB Modul 05 · 1,5-R-Freiraum-Regel",
   },
   {
     id: "orb_drill_space_02",
@@ -538,6 +548,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["55 Pkt. = 2,75 R (Freiraum OK, da EU-Tief hinter dem Einstieg liegt)", "15 Pkt. = 0,75 R (blockiert)", "0 R", "Nur 1,0 R"],
     correctIndex: 0,
     explanation: "Nur Hindernisse IN Trade-Richtung vor deinem Einstieg zählen als Wand. 55 / 20 = 2,75 R ist hervorragend.",
+    ruleRef: "ORB Modul 05 · Freiraum nur in Trade-Richtung messen",
   },
   {
     id: "orb_drill_space_03",
@@ -550,6 +561,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Knapp außerhalb des Zooms wartet eine Wand < 1,5 R: Pflicht-SKIP!", "Offscreen-Wände sind egal", "Nur relevant auf dem 15m-Chart", "Nur im Live-Modus wichtig"],
     correctIndex: 0,
     explanation: "Die Offscreen-Pille schützt dich gezielt davor, im engen Handy-Zoom blind in ein nahes PDH/PDL zu laufen.",
+    ruleRef: "ORB Modul 05 · Offscreen-Hindernis-Schutz",
   },
   {
     id: "orb_drill_entry_01",
@@ -562,6 +574,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Bilderbuch-ORB 15m Retest (Haupt-Setup, Note A)", "ORB 15m Direkt-Break", "Kein Setup, weil 09:55 rot war", "Nur Variante A"],
     correctIndex: 0,
     explanation: "Ausbruch + rote Rücklaufkerze in die 10-Pkt.-Zone + grüne Bestätigungskerze außerhalb ORH ist das perfekte Haupt-Setup.",
+    ruleRef: "ORB Modul 04 · Haupt-Setup ORB_15M_RETEST",
   },
   {
     id: "orb_drill_entry_02",
@@ -574,6 +587,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Gültiges Kontroll-Setup (ORB_15M_BREAK), sauber markiert loggen", "Verbotener Trade", "Als IB-Retest 30m buchen", "Ohne Stop testen"],
     correctIndex: 0,
     explanation: "Wenn der erste Ausbruch selbst in den 12..30-Pkt.-Korridor passt, darf er sauber als Kontroll-Setup ORB_15M_BREAK gehandelt und verglichen werden.",
+    ruleRef: "ORB Modul 04 · Kontroll-Setup ORB_15M_BREAK",
   },
   {
     id: "orb_drill_entry_03",
@@ -586,6 +600,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Nein, das ORB-15m-Einstiegsfenster endet um 11:00 ET Bar-Start", "Ja, bis 11:35 ET wie bei IB-Retest", "Ja, den ganzen Nachmittag", "Ja, mit halbem Ziel"],
     correctIndex: 0,
     explanation: "Im ORB-15m-Playbook endet das Einstiegsfenster bewusst um 11:00 ET, damit noch genug Zeit bis zum 11:45-ET-Zeit-Stop bleibt.",
+    ruleRef: "ORB Modul 02 · Einstiegsfenster bis 11:00 ET",
   },
   {
     id: "orb_drill_light_01",
@@ -598,6 +613,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Bewusster No-Trade ohne Klick (Rote Ampel = Handelsverbot)", "Mit halbem Risiko testen", "Nur im Direkt-Break handeln", "Nur 1,5:1 CRV nutzen"],
     correctIndex: 0,
     explanation: "Rote Ampel bedeutet striktes Handelsverbot in allen Playbooks. Jeder Trade an Roter Ampel ist Note C.",
+    ruleRef: "ORB Modul 06 · Rote Ampel = Handelsverbot",
   },
   {
     id: "orb_drill_light_02",
@@ -610,6 +626,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["Erhöhte Vorsicht: nur extrem saubere A+ Setups mit viel Raum, bei Zweifel lieber SKIP", "Gelb ist genau wie Grün", "Bei Gelb ist handeln komplett verboten", "Einfach doppelt einsteigen"],
     correctIndex: 0,
     explanation: "Gelb warnt vor erschöpfter Tagesenergie oder Chop. Sei strenger und verzichte im Zweifel auf knappe Setups.",
+    ruleRef: "ORB Modul 06 · Gelbe Ampel (A+ Selektion)",
   },
   {
     id: "orb_drill_light_03",
@@ -622,6 +639,7 @@ export const ORB15_DRILL_CARDS = [
     options: ["2,0:1 CRV (+4,50 R vs. -0,98 R bei 1,5:1)", "0,8:1 Scalping", "Kein festes Ziel, nach Gefühl schließen", "Immer bei +0,5 R aussteigen"],
     correctIndex: 0,
     explanation: "Bei ORB 15m braucht der Ausbruch das 2,0:1 CRV, um die unvermeidlichen Fehlausbrüche langfristig klar auszugleichen.",
+    ruleRef: "ORB Modul 01 & 06 · Standard-CRV 2,0:1",
   },
 ];
 
