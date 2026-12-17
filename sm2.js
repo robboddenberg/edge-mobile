@@ -1,45 +1,17 @@
 /* Edge (MNQ): SM-2 Spaced-Repetition-Engine & verlustfreier LearnProgress-Merge (Track M) */
 
+import {
+  DEFAULT_PLAYBOOK_ID,
+  IB_RETEST_DRILL_IDS,
+  IB_RETEST_MODULE_IDS,
+  getPlaybookSpec,
+} from "./playbooks.js";
+
 export const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 export const VALID_RATINGS = new Set(["again", "hard", "good", "easy"]);
 
-export const MANDATORY_MODULE_IDS = [
-  "mod_01_mnq_math",
-  "mod_02_market_clock",
-  "mod_03_indicators",
-  "mod_04_multi_timeframe",
-  "mod_05_setup_b",
-  "mod_06_setup_a",
-  "mod_07_execution_psych",
-  "mod_08_decision_tree",
-];
-
-export const MANDATORY_DRILL_IDS = [
-  "drill_fakeout_01",
-  "drill_fakeout_02",
-  "drill_fakeout_03",
-  "drill_fakeout_04",
-  "drill_runaway_01",
-  "drill_runaway_02",
-  "drill_runaway_03",
-  "drill_runaway_04",
-  "drill_stop_01",
-  "drill_stop_02",
-  "drill_stop_03",
-  "drill_stop_04",
-  "drill_space_01",
-  "drill_space_02",
-  "drill_space_03",
-  "drill_space_04",
-  "drill_light_01",
-  "drill_light_02",
-  "drill_light_03",
-  "drill_light_04",
-  "drill_tf_01",
-  "drill_tf_02",
-  "drill_tf_03",
-  "drill_tf_04",
-];
+export const MANDATORY_MODULE_IDS = IB_RETEST_MODULE_IDS;
+export const MANDATORY_DRILL_IDS = IB_RETEST_DRILL_IDS;
 
 function round2(val) {
   return Math.round(val * 100) / 100;
@@ -181,13 +153,16 @@ export function buildDueDrillQueue(drillIds, cardsMap, todayIso, includeUpcoming
  * Exakte Paritaet zu Gate 1 in backend/domain/replay_engine.py:
  * 8/8 Module + >= 20 beantwortete Pflicht-Drills + >= 85 % (mind. 21/24) auf good/easy.
  */
-export function computeTheoryGateSummary(progress) {
+export function computeTheoryGateSummary(progress, playbookId = DEFAULT_PLAYBOOK_ID) {
+  const spec = getPlaybookSpec(playbookId);
+  const mandatoryModules = spec.mandatory_module_ids || [];
+  const mandatoryDrills = spec.mandatory_drill_ids || [];
   const safe = progress || createEmptyLearnProgress();
   const completedSet = new Set(Array.isArray(safe.completed_modules) ? safe.completed_modules : []);
   const cards = safe.cards || {};
 
   let completedModules = 0;
-  for (const modId of MANDATORY_MODULE_IDS) {
+  for (const modId of mandatoryModules) {
     if (completedSet.has(modId)) completedModules += 1;
   }
 
@@ -196,7 +171,7 @@ export function computeTheoryGateSummary(progress) {
   let dueDrills = 0;
   const today = todayIsoUtc();
 
-  for (const cid of MANDATORY_DRILL_IDS) {
+  for (const cid of mandatoryDrills) {
     const card = Object.prototype.hasOwnProperty.call(cards, cid) ? cards[cid] : null;
     if (card && Number(card.total_reviews) > 0) {
       answeredDrills += 1;
@@ -211,18 +186,24 @@ export function computeTheoryGateSummary(progress) {
     }
   }
 
-  const totalMandatory = MANDATORY_DRILL_IDS.length;
-  const masteryPct = round2((masteredDrills / totalMandatory) * 100);
+  const totalModules = mandatoryModules.length;
+  const totalMandatory = mandatoryDrills.length;
+  const minAnswered = totalMandatory > 0 ? Math.max(1, Math.floor(totalMandatory * 0.83 + 0.5 + 1e-12)) : 0;
+  const masteryPct = totalMandatory > 0 ? round2((masteredDrills / totalMandatory) * 100) : 0;
   const passed =
-    completedModules === MANDATORY_MODULE_IDS.length &&
-    answeredDrills >= 20 &&
+    totalModules > 0 &&
+    totalMandatory > 0 &&
+    completedModules === totalModules &&
+    answeredDrills >= minAnswered &&
     masteryPct >= 85;
 
   return {
+    playbookId: spec.id,
     passed,
     completedModules,
-    totalModules: MANDATORY_MODULE_IDS.length,
+    totalModules,
     answeredDrills,
+    minAnswered,
     masteredDrills,
     totalDrills: totalMandatory,
     dueDrills,

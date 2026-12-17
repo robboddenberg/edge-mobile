@@ -1,12 +1,14 @@
-const CACHE_NAME = "edge-shell-v10";
+const CACHE_NAME = "edge-shell-v11";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
+  "./playbooks.js",
   "./app.js",
   "./time_display.js",
   "./sm2.js",
   "./learn_data.js",
+  "./learn_data_orb15.js",
   "./learn_ui.js",
   "./replay_engine.js",
   "./replay_ui.js",

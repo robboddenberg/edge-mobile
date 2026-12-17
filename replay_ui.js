@@ -1,8 +1,10 @@
 /* Edge (MNQ): Mobile-First Replay-Trainer (Touch-Canvas 15m/5m, Crosshair, Offscreen-Levels), 6-Gate-Readiness & 1-Klick-Sync (0 innerHTML) */
 
+import { DEFAULT_PLAYBOOK_ID, getPlaybookSpec } from "./playbooks.js";
 import {
   add5MinHHMM,
   aggregateBars15m,
+  computeOrb15LevelsFromBars,
   evaluateReplayTrade,
   orderBlindSessionsDeterministic,
   previewReplayOrder,
@@ -25,14 +27,20 @@ const DIAG_LABELS = {
   NO_IB_CLOSE: "Kein vorheriger 5m-IB-Close",
   IB_RETEST_CONFIRMED: "IB-Retest bestätigt",
   NO_IB_RETEST: "Kein Rücklauf an IB (Runaway)",
+  ORB_BREAK_CONFIRMED: "5m-OR-Close bestätigt",
+  ORB_DIRECT_BREAK_OK: "Direkter 5m-OR-Ausbruch OK",
+  NO_ORB_CLOSE: "Kein 5m-OR-Ausbruch bestätigt",
+  ORB_RETEST_CONFIRMED: "OR-15m-Retest bestätigt",
+  NO_ORB_RETEST: "Kein Rücklauf an OR 15m (Runaway)",
   VWAP_PULLBACK_CONFIRMED: "VWAP-Pullback bestätigt",
   NO_VWAP_PULLBACK: "Kein Rücklauf an VWAP",
   CONFIRMATION_CANDLE_OK: "Bestätigungskerze OK",
   NO_CONFIRMATION_CANDLE: "Keine Bestätigungskerze",
-  STOP_IN_CORRIDOR: "Stop im Korridor (12..25 Pkt.)",
-  STOP_EXCEEDS_MAX: "Stop > 25 Pkt. (Pflicht-SKIP, Note C)",
+  STOP_IN_CORRIDOR: "Stop im Korridor OK",
+  STOP_EXCEEDS_MAX: "Stop über Maximum (Pflicht-SKIP, Note C)",
   STOP_TOO_TIGHT: "Stop < 12 Pkt. (zu eng)",
   RED_DAY_VIOLATION: "Trade an Roter Ampel (Note C)",
+  NEWS_1000_VIOLATION: "Einstieg vor 10:00-ET-High-News (Note C)",
   FREE_SPACE_OK: "Freiraum >= 1,5 R OK",
   OBSTACLE_TOO_CLOSE: "Hindernis < 1,5 R entfernt",
 };
@@ -51,8 +59,9 @@ function getCssVar(name, fallback) {
   return val || fallback;
 }
 
-function findIbEndIndex(bars) {
-  const idx = (bars || []).findIndex((b) => b.t === "09:55");
+function findRangeEndIndex(bars, playbookSpec = null) {
+  const targetStart = playbookSpec && playbookSpec.id === "orb_15m" ? "09:40" : "09:55";
+  const idx = (bars || []).findIndex((b) => b.t === targetStart);
   return idx >= 0 ? idx : Math.min(5, Math.max(0, (bars || []).length - 1));
 }
 
@@ -67,10 +76,11 @@ function getChartBarsSlice(session, revealedCount, uiState) {
   return { visible: bars.slice(start, end), total: bars.length, maxPan };
 }
 
-function formatOhlcLine(session, bar, activeIndex, totalVisible) {
+function formatOhlcLine(session, bar, activeIndex, totalVisible, uiState = null, orbLvls = null) {
   if (!bar) return "Tippen oder ziehen auf dem Chart für exakte Kerzenwerte (OHLCV).";
   const timeDe = etClockToBerlin(session.trading_date, bar.t);
   const lvls = session.levels || {};
+  const isOrb = Boolean(uiState && uiState.activePlaybookId === "orb_15m");
   const parts = [
     `${timeDe} Uhr`,
     `O ${Number(bar.o).toFixed(0)}`,
@@ -81,7 +91,13 @@ function formatOhlcLine(session, bar, activeIndex, totalVisible) {
   if (bar.v != null) {
     parts.push(`Vol ${Number(bar.v).toLocaleString("de-DE")}`);
   }
-  if (lvls.ib_high != null) {
+  if (isOrb) {
+    if (orbLvls && orbLvls.or_high != null) {
+      const diffOrh = Number(bar.c) - Number(orbLvls.or_high);
+      const sign = diffOrh >= 0 ? "+" : "";
+      parts.push(`ORH ${sign}${diffOrh.toFixed(1).replace(".", ",")}`);
+    }
+  } else if (lvls.ib_high != null) {
     const diffIbh = Number(bar.c) - Number(lvls.ib_high);
     const sign = diffIbh >= 0 ? "+" : "";
     parts.push(`IBH ${sign}${diffIbh.toFixed(1).replace(".", ",")}`);
@@ -146,7 +162,14 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
     if (b.v != null && Number(b.v) > maxVol) maxVol = Number(b.v);
   }
   const lvls = session.levels || {};
-  if (uiState.overlays.ib && lvls.ib_high != null && lvls.ib_low != null) {
+  const isOrbPlaybook = uiState.activePlaybookId === "orb_15m";
+  const revealed5mForOrb = (session.bars_5m || []).slice(0, Math.max(1, revealedCount));
+  const orbLvls = isOrbPlaybook ? computeOrb15LevelsFromBars(revealed5mForOrb) : null;
+  if (isOrbPlaybook) {
+    if (uiState.overlays.ib && orbLvls) {
+      prices.push(Number(orbLvls.or_high), Number(orbLvls.or_low));
+    }
+  } else if (uiState.overlays.ib && lvls.ib_high != null && lvls.ib_low != null) {
     prices.push(Number(lvls.ib_high), Number(lvls.ib_low));
   }
   if (previewOrder) {
@@ -194,8 +217,17 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
   ctx.lineTo(axisX, cssH - padB);
   ctx.stroke();
 
-  // Initial Balance Box
-  if (uiState.overlays.ib && lvls.ib_high != null && lvls.ib_low != null) {
+  // Opening Range (ORB 15m) oder Initial Balance (IB 30m) Box (streng ohne Look-Ahead)
+  if (isOrbPlaybook) {
+    if (uiState.overlays.ib && orbLvls) {
+      const yH = yOf(Number(orbLvls.or_high));
+      const yL = yOf(Number(orbLvls.or_low));
+      ctx.fillStyle = ibFillCol;
+      ctx.fillRect(padL, yH, plotW, Math.max(1, yL - yH));
+      drawHLine(ctx, yH, padL, cssW - padR, accCol, `ORH ${Number(orbLvls.or_high).toFixed(0)}`, [4, 3], usedLabelYs, padT, padT + candlePlotH);
+      drawHLine(ctx, yL, padL, cssW - padR, accCol, `ORL ${Number(orbLvls.or_low).toFixed(0)}`, [4, 3], usedLabelYs, padT, padT + candlePlotH);
+    }
+  } else if (uiState.overlays.ib && lvls.ib_high != null && lvls.ib_low != null) {
     const yH = yOf(Number(lvls.ib_high));
     const yL = yOf(Number(lvls.ib_low));
     ctx.fillStyle = ibFillCol;
@@ -437,9 +469,9 @@ function drawReplayChart(canvas, session, revealedCount, uiState, previewOrder, 
     ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-    if (ohlcEl) ohlcEl.textContent = formatOhlcLine(session, cb, idx, visible.length);
+    if (ohlcEl) ohlcEl.textContent = formatOhlcLine(session, cb, idx, visible.length, uiState, orbLvls);
   } else if (ohlcEl && lastBar) {
-    ohlcEl.textContent = formatOhlcLine(session, lastBar, null, visible.length);
+    ohlcEl.textContent = formatOhlcLine(session, lastBar, null, visible.length, uiState, orbLvls);
   }
 
   return { padL, stepX, count: visible.length };
@@ -478,6 +510,13 @@ function drawHLine(ctx, y, x1, x2, color, label, dash, usedLabelYs, minY, maxY) 
 
 export function renderReplayView(container, ctx) {
   const { el, clearNode, replayState, getPack, getConfig, getProgress, saveProgress, getReadiness, refreshReplayData, apiFetch, toast } = ctx;
+  const playbookId = ctx.playbookId || DEFAULT_PLAYBOOK_ID;
+  const playbookSpec = ctx.playbookSpec || getPlaybookSpec(playbookId);
+  const isOrb = playbookSpec.id === "orb_15m";
+  replayState.activePlaybookId = playbookSpec.id;
+  if (!playbookSpec.replay_setups.includes(replayState.setup)) {
+    replayState.setup = playbookSpec.primary_setup;
+  }
   clearNode(container);
 
   const pack = getPack();
@@ -511,7 +550,7 @@ export function renderReplayView(container, ctx) {
             ? `Handy-Offline-PWA · ${sessions.length} echte NQ=F Handelstage`
             : `Lokaler Server · ${sessions.length} echte NQ=F Handelstage`,
         }),
-        el("h1", { id: "nav-replay-title", text: "Replay-Trainer & Readiness" }),
+        el("h1", { id: "nav-replay-title", text: `Replay-Trainer (${playbookSpec.short_label})` }),
       ]),
       readiness
         ? el("span", {
@@ -604,13 +643,13 @@ export function renderReplayView(container, ctx) {
       progress &&
       progress.active_blind_progress &&
       progress.active_blind_progress[session.session_id];
-    const ibEnd = findIbEndIndex(session.bars_5m);
+    const ibEnd = findRangeEndIndex(session.bars_5m, playbookSpec);
     replayState.revealedIndex =
       typeof savedIdx === "number" && savedIdx >= ibEnd ? savedIdx : ibEnd;
   }
 
   const bars = session.bars_5m || [];
-  const ibEndIdx = findIbEndIndex(bars);
+  const ibEndIdx = findRangeEndIndex(bars, playbookSpec);
   if (replayState.revealedIndex < ibEndIdx) replayState.revealedIndex = ibEndIdx;
   if (replayState.revealedIndex >= bars.length) replayState.revealedIndex = bars.length - 1;
 
@@ -621,15 +660,23 @@ export function renderReplayView(container, ctx) {
   const isLocked = isBlind && completedBlind.has(session.session_id);
   const sessionWin = getBerlinSessionWindows(session.trading_date);
   const currentBar = bars[replayState.revealedIndex];
-  const currentCloseEt = currentBar ? add5MinHHMM(currentBar.t) : "10:00";
+  const currentCloseEt = currentBar ? add5MinHHMM(currentBar.t) : playbookSpec.entry_start_et;
   const currentCloseDe = etClockToBerlinWithTz(session.trading_date, currentCloseEt);
   const canPlaceOrder =
     !isLocked &&
     !replayState.lastResult &&
     !replayState.pendingNoTrade &&
     currentBar &&
-    currentBar.t >= "10:00" &&
-    currentBar.t <= "11:35";
+    currentBar.t >= playbookSpec.entry_start_et &&
+    currentBar.t <= playbookSpec.entry_end_et;
+  const has1000NewsToday = (session.news_events || []).some(
+    (ev) => ev.impact === "HIGH" && ev.time_et === "10:00"
+  );
+  const is1000NewsBlockedNow =
+    Boolean(playbookSpec.has_1000_news_guard) &&
+    has1000NewsToday &&
+    Boolean(currentBar && currentBar.t < "10:00");
+  const orbLevelsNow = isOrb ? computeOrb15LevelsFromBars(bars.slice(0, replayState.revealedIndex + 1)) : null;
 
   // Coach-Auswahl: bereits gespielte Blind-Sessions + letzte 15 Tage als Uebungsblock zuerst
   const coachPool = sessions.filter(
@@ -655,7 +702,7 @@ export function renderReplayView(container, ctx) {
             replayState.panOffset = 0;
             const coachDefault = coachOptions[coachOptions.length - 1] || sessions[sessions.length - 1];
             replayState.sessionId = coachDefault.session_id;
-            replayState.revealedIndex = findIbEndIndex(coachDefault.bars_5m);
+            replayState.revealedIndex = findRangeEndIndex(coachDefault.bars_5m, playbookSpec);
             renderReplayView(container, ctx);
           },
         }),
@@ -677,7 +724,7 @@ export function renderReplayView(container, ctx) {
               progress &&
               progress.active_blind_progress &&
               progress.active_blind_progress[nextOpen.session_id];
-            const ibIdx = findIbEndIndex(nextOpen.bars_5m);
+            const ibIdx = findRangeEndIndex(nextOpen.bars_5m, playbookSpec);
             replayState.revealedIndex = typeof savedIdx === "number" && savedIdx >= ibIdx ? savedIdx : ibIdx;
             renderReplayView(container, ctx);
           },
@@ -692,7 +739,7 @@ export function renderReplayView(container, ctx) {
               onChange: (e) => {
                 replayState.sessionId = e.target.value;
                 const chosen = sessions.find((s) => s.session_id === replayState.sessionId) || sessions[0];
-                replayState.revealedIndex = findIbEndIndex(chosen.bars_5m);
+                replayState.revealedIndex = findRangeEndIndex(chosen.bars_5m, playbookSpec);
                 replayState.orderDirection = null;
                 replayState.lastResult = null;
                 replayState.pendingNoTrade = false;
@@ -733,7 +780,9 @@ export function renderReplayView(container, ctx) {
       }),
       el("span", {
         class: "tag-chip tabular",
-        text: `IB: ${session.levels.ib_size_points || "?"}\u00A0Pkt.`,
+        text: isOrb
+          ? `OR 15m: ${orbLevelsNow ? orbLevelsNow.or_size_points : "?"}\u00A0Pkt.`
+          : `IB: ${session.levels.ib_size_points || "?"}\u00A0Pkt.`,
       }),
       session.atr_consumed_pct
         ? el("span", { class: "tag-chip tabular", text: `ATR: ${session.atr_consumed_pct}\u00A0%` })
@@ -762,11 +811,13 @@ export function renderReplayView(container, ctx) {
       previewOrder = previewReplayOrder(
         session,
         {
+          playbook_id: playbookSpec.id,
+          setup: replayState.setup,
           direction: replayState.orderDirection,
           entry_bar_index: replayState.revealedIndex,
           stop_buffer_points: replayState.stopBuffer,
           stop_anchor: replayState.stopAnchor,
-          target_rr: replayState.targetRr || cfg.default_replay_rr || "2.0",
+          target_rr: replayState.targetRr || cfg.default_replay_rr || playbookSpec.default_rr || "2.0",
           contracts: 1,
         },
         cfg
@@ -784,12 +835,12 @@ export function renderReplayView(container, ctx) {
   });
   const ohlcLineEl = el("div", {
     class: "replay-ohlc-bar mono",
-    text: formatOhlcLine(session, currentBar, null, null),
+    text: formatOhlcLine(session, currentBar, null, null, replayState, orbLevelsNow),
   });
 
   const overlayDefs = [
     ["vwap", "VWAP"],
-    ["ib", "IB"],
+    ["ib", isOrb ? "OR 15m" : "IB"],
     ["eu", "EU"],
     ["asia", "Asia"],
     ["pdhl", "PDH/PDL"],
@@ -1042,6 +1093,7 @@ export function renderReplayView(container, ctx) {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            playbook_id: playbookSpec.id,
             session_id: session.session_id,
             replay_mode: replayState.mode,
             entry_type: entryType,
@@ -1217,18 +1269,29 @@ export function renderReplayView(container, ctx) {
   // Live-Coach-Assistent (streng NUR im Coach-Modus!)
   if (!isBlind && !replayState.lastResult && !replayState.pendingNoTrade && currentBar) {
     const aboveVwap = Number(currentBar.c) >= Number(currentBar.vwap);
-    const ibH = session.levels.ib_high ? Number(session.levels.ib_high) : null;
-    const ibL = session.levels.ib_low ? Number(session.levels.ib_low) : null;
+    const rngH = isOrb
+      ? (orbLevelsNow ? Number(orbLevelsNow.or_high) : null)
+      : (session.levels.ib_high ? Number(session.levels.ib_high) : null);
+    const rngL = isOrb
+      ? (orbLevelsNow ? Number(orbLevelsNow.or_low) : null)
+      : (session.levels.ib_low ? Number(session.levels.ib_low) : null);
+    const rngTag = isOrb ? "OR" : "IB";
     const hadLongBreak =
-      ibH !== null &&
-      bars.slice(0, replayState.revealedIndex + 1).some((b) => b.t >= "10:00" && Number(b.c) > ibH);
+      rngH !== null &&
+      bars
+        .slice(0, replayState.revealedIndex + 1)
+        .some((b) => b.t >= playbookSpec.entry_start_et && Number(b.c) > rngH);
     const hadShortBreak =
-      ibL !== null &&
-      bars.slice(0, replayState.revealedIndex + 1).some((b) => b.t >= "10:00" && Number(b.c) < ibL);
+      rngL !== null &&
+      bars
+        .slice(0, replayState.revealedIndex + 1)
+        .some((b) => b.t >= playbookSpec.entry_start_et && Number(b.c) < rngL);
+    const winStartDe = etClockToBerlin(session.trading_date, playbookSpec.entry_start_et);
+    const winEndDe = etClockToBerlin(session.trading_date, playbookSpec.time_stop_et);
 
     container.appendChild(
       el("section", { class: "card coach-hint-card secondary-panel" }, [
-        el("span", { class: "eyebrow", text: "Geführter Coach · Live-Check (in Blind-Prüfung deaktiviert)" }),
+        el("span", { class: "eyebrow", text: `Geführter Coach (${playbookSpec.short_label}) · in Blind-Prüfung deaktiviert` }),
         el("div", { class: "learn-context-chips" }, [
           el("span", {
             class: `tag-chip ${aboveVwap ? "pos" : "neg"}`,
@@ -1237,18 +1300,23 @@ export function renderReplayView(container, ctx) {
           el("span", {
             class: "tag-chip",
             text: hadLongBreak
-              ? "5m-Close über IBH erfolgt"
+              ? `5m-Close über ${rngTag}H erfolgt`
               : hadShortBreak
-                ? "5m-Close unter IBL erfolgt"
-                : "Noch kein 5m-IB-Ausbruch",
+                ? `5m-Close unter ${rngTag}L erfolgt`
+                : `Noch kein 5m-${rngTag}-Ausbruch`,
           }),
-          el("span", {
-            class: "tag-chip",
-            text:
-              currentBar.t < "10:00"
-                ? `Noch ${sessionWin.ib_end}-Uhr-Pause abwarten (+1 Kerze)`
-                : `Handelsfenster aktiv (${sessionWin.entry_start} bis ${sessionWin.time_stop} ${sessionWin.tz_label})`,
-          }),
+          is1000NewsBlockedNow
+            ? el("span", {
+                class: "tag-chip neg",
+                text: "10:00-ET-High-News-Sperre: Erst ab 16:00 MEZ einsteigen!",
+              })
+            : el("span", {
+                class: "tag-chip",
+                text:
+                  currentBar.t < playbookSpec.entry_start_et
+                    ? `Noch ${winStartDe}-Uhr-Pause abwarten (+1 Kerze)`
+                    : `Handelsfenster aktiv (${winStartDe} bis ${winEndDe} ${sessionWin.tz_label})`,
+              }),
         ]),
       ])
     );
@@ -1258,7 +1326,10 @@ export function renderReplayView(container, ctx) {
   if (replayState.orderDirection && canPlaceOrder) {
     const isSkipBlockedInCoach =
       !isBlind &&
-      ((previewOrder && previewOrder.corridorStatus === "SKIP_REQUIRED") || session.traffic_light === "RED");
+      ((previewOrder && previewOrder.corridorStatus === "SKIP_REQUIRED") ||
+        session.traffic_light === "RED" ||
+        is1000NewsBlockedNow);
+    const maxStopPtsLabel = (cfg.stop_max_ticks || playbookSpec.stop_max_ticks) / 4;
 
     container.appendChild(
       el("section", { class: "card replay-order-card" }, [
@@ -1283,19 +1354,19 @@ export function renderReplayView(container, ctx) {
             el("div", { class: "chip-row" }, [
               el("button", {
                 type: "button",
-                class: `chip ${replayState.setup === "IB_RETEST_B" ? "is-active" : ""}`,
-                text: "Variante B (IB)",
+                class: `chip ${replayState.setup === playbookSpec.primary_setup ? "is-active" : ""}`,
+                text: playbookSpec.primary_setup_label,
                 onClick: () => {
-                  replayState.setup = "IB_RETEST_B";
+                  replayState.setup = playbookSpec.primary_setup;
                   renderReplayView(container, ctx);
                 },
               }),
               el("button", {
                 type: "button",
-                class: `chip ${replayState.setup === "VWAP_PULLBACK_A" ? "is-active" : ""}`,
-                text: "Variante A (VWAP)",
+                class: `chip ${replayState.setup === playbookSpec.control_setup ? "is-active" : ""}`,
+                text: playbookSpec.control_setup_label,
                 onClick: () => {
-                  replayState.setup = "VWAP_PULLBACK_A";
+                  replayState.setup = playbookSpec.control_setup;
                   renderReplayView(container, ctx);
                 },
               }),
@@ -1369,7 +1440,9 @@ export function renderReplayView(container, ctx) {
         isSkipBlockedInCoach
           ? el("p", {
               class: "neg small",
-              text: "Coach-Schutz aktiv: Stop > 25 Pkt. oder Rote Tages-Ampel bedeutet Pflicht-SKIP / No-Trade!",
+              text: is1000NewsBlockedNow
+                ? "Coach-Schutz aktiv: High-Impact-News um 10:00 ET (16:00 MEZ) verbieten ORB-Einstiege vor 10:00 ET!"
+                : `Coach-Schutz aktiv: Stop > ${maxStopPtsLabel} Pkt. oder Rote Tages-Ampel bedeutet Pflicht-SKIP / No-Trade!`,
             })
           : null,
         el("div", { class: "learn-actions-row" }, [
@@ -1394,6 +1467,7 @@ export function renderReplayView(container, ctx) {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
+                      playbook_id: playbookSpec.id,
                       session_id: session.session_id,
                       replay_mode: "BLIND",
                       setup: replayState.setup,
@@ -1401,7 +1475,7 @@ export function renderReplayView(container, ctx) {
                       entry_bar_index: replayState.revealedIndex,
                       stop_buffer_points: replayState.stopBuffer,
                       stop_anchor: replayState.stopAnchor,
-                      target_rr: replayState.targetRr || cfg.default_replay_rr || "2.0",
+                      target_rr: replayState.targetRr || cfg.default_replay_rr || playbookSpec.default_rr || "2.0",
                       contracts: 1,
                       if_revision_target: revs.trades_backtest || 0,
                       if_revision_learn: revs.learn_progress || 0,
@@ -1426,6 +1500,7 @@ export function renderReplayView(container, ctx) {
                   const res = evaluateReplayTrade(
                     session,
                     {
+                      playbook_id: playbookSpec.id,
                       session_id: session.session_id,
                       replay_mode: replayState.mode,
                       setup: replayState.setup,
@@ -1632,6 +1707,7 @@ export function renderReplayView(container, ctx) {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
+                    playbook_id: playbookSpec.id,
                     session_id: session.session_id,
                     replay_mode: replayState.mode,
                     setup: res.setup,
@@ -1739,10 +1815,11 @@ function renderSyncSection(container, ctx, readiness) {
         const raw = await file.text();
         const parsed = JSON.parse(raw);
         if (isStandalone) {
-          await importBackupIntoStandalone(parsed);
-          toast("Backup verlustfrei im Handy-Speicher wiederhergestellt!", "ok");
+          const impRes = await importBackupIntoStandalone(parsed);
+          toast(`Backup verlustfrei im Handy-Speicher wiederhergestellt (${impRes.playbookId})!`, "ok");
         } else {
-          const fresh = await apiFetch("/api/readiness");
+          const targetPb = parsed.playbook_id || ctx.playbookId || DEFAULT_PLAYBOOK_ID;
+          const fresh = await apiFetch("/api/readiness", { playbookId: targetPb });
           const revs = (fresh && fresh.revisions) || {
             trades_backtest: 0,
             replay_coach: 0,
@@ -1752,8 +1829,11 @@ function renderSyncSection(container, ctx, readiness) {
           };
           const res = await apiFetch("/api/mobile-sync/import", {
             method: "POST",
+            playbookId: targetPb,
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
+              playbook_id: targetPb,
+              exported_at: parsed.exported_at || new Date().toISOString(),
               if_revisions: revs,
               blind_trades: parsed.blind_trades || [],
               coach_trades: parsed.coach_trades || [],
@@ -1763,7 +1843,7 @@ function renderSyncSection(container, ctx, readiness) {
             }),
           });
           toast(
-            `PC-Sync erfolgreich: +${res.imported_blind_trades} Blind-Trades, +${res.imported_coach_trades} Coach, +${res.imported_day_logs} Logs, +${res.imported_briefing_reviews || 0} Briefing-Checks.`,
+            `PC-Sync (${targetPb}) erfolgreich: +${res.imported_blind_trades} Blind-Trades, +${res.imported_coach_trades} Coach, +${res.imported_day_logs} Logs, +${res.imported_briefing_reviews || 0} Briefing-Checks.`,
             "ok"
           );
         }
@@ -1803,9 +1883,10 @@ function renderSyncSection(container, ctx, readiness) {
               text: "Sync-Backup herunterladen / teilen (.json)",
               onClick: async () => {
                 try {
-                  const bundle = await buildMobileSyncExportBundle();
+                  const syncPb = ctx.playbookId || DEFAULT_PLAYBOOK_ID;
+                  const bundle = await buildMobileSyncExportBundle(syncPb);
                   const jsonStr = JSON.stringify(bundle, null, 2);
-                  const filename = `edge_mobile_sync_${new Date().toISOString().slice(0, 10)}.json`;
+                  const filename = `edge_mobile_sync_${syncPb}_${new Date().toISOString().slice(0, 10)}.json`;
                   const blob = new Blob([jsonStr], { type: "application/json" });
                   if (navigator.share && navigator.canShare) {
                     const shareFile = new File([blob], filename, { type: "application/json" });

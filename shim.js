@@ -1,6 +1,13 @@
 /* Edge (MNQ): Dual-Mode PWA Shim (FastAPI lokal ODER 100 % Offline-Handy-PWA mit IndexedDB + localStorage) */
 
 import {
+  DEFAULT_PLAYBOOK_ID,
+  getActivePlaybookId,
+  getPlaybookSpec,
+  listPlaybookSpecs,
+  normalizePlaybookId,
+} from "./playbooks.js";
+import {
   buildSessionBriefingContext,
   computeSyncReplayHash,
   evaluatePhase2ReadinessLocal,
@@ -11,8 +18,28 @@ import { getBerlinSessionWindows } from "./time_display.js";
 
 const IDB_NAME = "edge_mobile_db_v1";
 const IDB_STORE = "state_kv";
-const IDB_KEY = "standalone_state";
-const LS_FALLBACK_KEY = "edge_mobile_state_v1";
+const IDB_KEY_BASE = "standalone_state";
+const LS_FALLBACK_KEY_BASE = "edge_mobile_state_v1";
+
+function idbKeyForPlaybook(playbookId) {
+  const pid = normalizePlaybookId(playbookId);
+  return pid === DEFAULT_PLAYBOOK_ID ? IDB_KEY_BASE : `${IDB_KEY_BASE}__${pid}`;
+}
+
+function lsKeyForPlaybook(playbookId) {
+  const pid = normalizePlaybookId(playbookId);
+  return pid === DEFAULT_PLAYBOOK_ID ? LS_FALLBACK_KEY_BASE : `${LS_FALLBACK_KEY_BASE}__${pid}`;
+}
+
+function defaultConfigForPlaybook(playbookId) {
+  const spec = getPlaybookSpec(playbookId);
+  return {
+    ...DEFAULT_CONFIG,
+    stop_min_ticks: spec.stop_min_ticks,
+    stop_max_ticks: spec.stop_max_ticks,
+    default_replay_rr: spec.default_rr,
+  };
+}
 
 const DEFAULT_CONFIG = {
   instrument: "MNQ",
@@ -43,18 +70,19 @@ let standaloneMode = false;
 let initialized = false;
 let cachedPack = null;
 let cachedLatestBriefing = undefined;
-let localState = null;
+const localStateByPlaybook = {};
 
 function makeUuid() {
   if (typeof crypto !== "undefined" && crypto.randomUUID) return crypto.randomUUID();
   return `id-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
-function emptyStandaloneState() {
+function emptyStandaloneState(playbookId = DEFAULT_PLAYBOOK_ID) {
   return {
     schema_version: 1,
+    playbook_id: normalizePlaybookId(playbookId),
     updated_at: new Date().toISOString(),
-    config: { ...DEFAULT_CONFIG },
+    config: defaultConfigForPlaybook(playbookId),
     blind_trades: [],
     coach_trades: [],
     day_logs: [],
@@ -82,13 +110,14 @@ function openIdb() {
   });
 }
 
-async function readIdbState() {
+async function readIdbState(playbookId) {
   try {
     const db = await openIdb();
     if (!db) return null;
+    const key = idbKeyForPlaybook(playbookId);
     return await new Promise((resolve) => {
       const tx = db.transaction(IDB_STORE, "readonly");
-      const req = tx.objectStore(IDB_STORE).get(IDB_KEY);
+      const req = tx.objectStore(IDB_STORE).get(key);
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => resolve(null);
     });
@@ -97,13 +126,14 @@ async function readIdbState() {
   }
 }
 
-async function writeIdbState(stateObj) {
+async function writeIdbState(playbookId, stateObj) {
   try {
     const db = await openIdb();
     if (!db) return;
+    const key = idbKeyForPlaybook(playbookId);
     await new Promise((resolve, reject) => {
       const tx = db.transaction(IDB_STORE, "readwrite");
-      tx.objectStore(IDB_STORE).put(stateObj, IDB_KEY);
+      tx.objectStore(IDB_STORE).put(stateObj, key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -112,51 +142,63 @@ async function writeIdbState(stateObj) {
   }
 }
 
-function readLsState() {
+function readLsState(playbookId) {
   try {
-    const raw = localStorage.getItem(LS_FALLBACK_KEY);
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(lsKeyForPlaybook(playbookId));
     return raw ? JSON.parse(raw) : null;
   } catch (_) {
     return null;
   }
 }
 
-function writeLsState(stateObj) {
+function writeLsState(playbookId, stateObj) {
   try {
+    if (typeof localStorage === "undefined") return;
     // Speichert niemals replay_pack.json, nur die kleinen Nutzerdaten
-    localStorage.setItem(LS_FALLBACK_KEY, JSON.stringify(stateObj));
+    localStorage.setItem(lsKeyForPlaybook(playbookId), JSON.stringify(stateObj));
   } catch (_) {
     // Best-Effort-Fallback (z. B. QuotaExceededError unterdruecken)
   }
 }
 
-async function persistLocalState() {
-  localState.updated_at = new Date().toISOString();
-  await writeIdbState(localState);
-  writeLsState(localState);
+async function persistLocalState(playbookId = getActivePlaybookId()) {
+  const pid = normalizePlaybookId(playbookId);
+  const st = localStateByPlaybook[pid];
+  if (!st) return;
+  st.updated_at = new Date().toISOString();
+  await writeIdbState(pid, st);
+  writeLsState(pid, st);
 }
 
-async function ensureLocalStateLoaded() {
-  if (localState) return localState;
-  const [idbObj, lsObj] = await Promise.all([readIdbState(), Promise.resolve(readLsState())]);
+async function ensureLocalStateLoaded(playbookId = getActivePlaybookId()) {
+  const pid = normalizePlaybookId(playbookId);
+  if (localStateByPlaybook[pid]) return localStateByPlaybook[pid];
+  const [idbObj, lsObj] = await Promise.all([readIdbState(pid), Promise.resolve(readLsState(pid))]);
+  let st = null;
   if (idbObj && lsObj) {
-    localState = String(idbObj.updated_at || "") >= String(lsObj.updated_at || "") ? idbObj : lsObj;
+    st = String(idbObj.updated_at || "") >= String(lsObj.updated_at || "") ? idbObj : lsObj;
   } else {
-    localState = idbObj || lsObj || emptyStandaloneState();
+    st = idbObj || lsObj || emptyStandaloneState(pid);
   }
-  localState.config = { ...DEFAULT_CONFIG, ...(localState.config || {}) };
-  localState.briefing_reviews = Array.isArray(localState.briefing_reviews) ? localState.briefing_reviews : [];
-  localState.learn_progress = localState.learn_progress || createEmptyLearnProgress();
-  localState.revisions = {
+  st.playbook_id = pid;
+  st.config = { ...defaultConfigForPlaybook(pid), ...(st.config || {}) };
+  st.blind_trades = Array.isArray(st.blind_trades) ? st.blind_trades : [];
+  st.coach_trades = Array.isArray(st.coach_trades) ? st.coach_trades : [];
+  st.day_logs = Array.isArray(st.day_logs) ? st.day_logs : [];
+  st.briefing_reviews = Array.isArray(st.briefing_reviews) ? st.briefing_reviews : [];
+  st.learn_progress = st.learn_progress || createEmptyLearnProgress();
+  st.revisions = {
     trades_backtest: 0,
     replay_coach: 0,
     journal: 0,
     learn_progress: 0,
     briefings: 0,
     config: 0,
-    ...(localState.revisions || {}),
+    ...(st.revisions || {}),
   };
-  return localState;
+  localStateByPlaybook[pid] = st;
+  return st;
 }
 
 async function loadStaticLatestBriefing() {
@@ -219,26 +261,31 @@ export function isStandalonePwa() {
   return standaloneMode;
 }
 
-export async function buildMobileSyncExportBundle() {
+export async function buildMobileSyncExportBundle(playbookId = null) {
+  const pid = normalizePlaybookId(playbookId || getActivePlaybookId());
   if (standaloneMode) {
-    const st = await ensureLocalStateLoaded();
+    const st = await ensureLocalStateLoaded(pid);
+    const rootSt = pid === DEFAULT_PLAYBOOK_ID ? st : await ensureLocalStateLoaded(DEFAULT_PLAYBOOK_ID);
     return {
       schema_version: 1,
+      playbook_id: pid,
       exported_at: new Date().toISOString(),
       blind_trades: st.blind_trades || [],
       coach_trades: st.coach_trades || [],
       day_logs: st.day_logs || [],
-      briefing_reviews: st.briefing_reviews || [],
+      briefing_reviews: rootSt.briefing_reviews || [],
       learn_progress: st.learn_progress || createEmptyLearnProgress(),
     };
   }
+  const pbHeaders = { "X-Edge-Playbook": pid };
   const [btRes, journalRes, learnRes] = await Promise.all([
-    fetch("./api/trades?mode=BACKTEST").then((r) => r.json()),
-    fetch("./api/journal").then((r) => r.json()),
-    fetch("./api/learn/progress").then((r) => r.json()),
+    fetch("./api/trades?mode=BACKTEST", { headers: pbHeaders }).then((r) => r.json()),
+    fetch("./api/journal", { headers: pbHeaders }).then((r) => r.json()),
+    fetch("./api/learn/progress", { headers: pbHeaders }).then((r) => r.json()),
   ]);
   return {
     schema_version: 1,
+    playbook_id: pid,
     exported_at: new Date().toISOString(),
     blind_trades: (btRes.trades || []).filter((t) => t.source_origin === "REPLAY_BLIND"),
     coach_trades: [],
@@ -248,11 +295,17 @@ export async function buildMobileSyncExportBundle() {
   };
 }
 
-export async function importBackupIntoStandalone(bundle) {
+export async function importBackupIntoStandalone(bundle, explicitPlaybookId = null) {
   if (!bundle || typeof bundle !== "object" || Array.isArray(bundle)) {
     throw new Error("Ungültiges Backup-Format (JSON-Objekt erwartet).");
   }
-  const st = await ensureLocalStateLoaded();
+  const targetPid = normalizePlaybookId(explicitPlaybookId || bundle.playbook_id || DEFAULT_PLAYBOOK_ID);
+  const targetSpec = getPlaybookSpec(targetPid);
+  if (!targetSpec || targetSpec.status !== "active") {
+    throw new Error(`Playbook '${targetPid}' ist noch nicht freigeschaltet und kann kein Backup importieren.`);
+  }
+  const st = await ensureLocalStateLoaded(targetPid);
+  const rootSt = targetPid === DEFAULT_PLAYBOOK_ID ? st : await ensureLocalStateLoaded(DEFAULT_PLAYBOOK_ID);
   const btHashes = new Set(st.blind_trades.map((t) => t.import_hash).filter(Boolean));
   const btSessions = new Set([
     ...(st.learn_progress.completed_blind_sessions || []),
@@ -325,7 +378,7 @@ export async function importBackupIntoStandalone(bundle) {
           completed_blind_sessions: Array.from(derivedCompleted).sort(),
         };
   const revMap = new Map(
-    (st.briefing_reviews || []).map((r) => [r.briefing_id || r.trading_date, r])
+    (rootSt.briefing_reviews || []).map((r) => [r.briefing_id || r.trading_date, r])
   );
   for (const r of Array.isArray(bundle.briefing_reviews) ? bundle.briefing_reviews : []) {
     if (!r || typeof r !== "object" || !r.trading_date || !r.accuracy) continue;
@@ -335,25 +388,31 @@ export async function importBackupIntoStandalone(bundle) {
       revMap.set(key, r);
     }
   }
-  st.briefing_reviews = Array.from(revMap.values());
+  rootSt.briefing_reviews = Array.from(revMap.values());
 
   st.learn_progress = mergeLearnProgressLocal(st.learn_progress, incomingProg);
-  await persistLocalState();
-  return { addedBlind, addedCoach, addedLogs };
+  await persistLocalState(targetPid);
+  if (rootSt !== st) {
+    await persistLocalState(DEFAULT_PLAYBOOK_ID);
+  }
+  return { playbookId: targetPid, addedBlind, addedCoach, addedLogs };
 }
 
 /**
  * Einheitlicher API-Router fuer app.js:
- * - Lokal am PC: direkt an FastAPI (mit relativem Pfad ./api/...)
- * - Unterwegs am Handy (Standalone PWA): bedient alle Mobile-Kernrouten 100 % offline.
+ * - Lokal am PC: direkt an FastAPI (mit relativem Pfad ./api/... und X-Edge-Playbook Header)
+ * - Unterwegs am Handy (Standalone PWA): bedient alle Mobile-Kernrouten 100 % offline je Playbook.
  */
 export async function edgeFetch(path, options = {}) {
   await detectRuntimeMode();
   const normalizedPath = path.startsWith("/") ? `.${path}` : path;
+  const activePb = normalizePlaybookId(options.playbookId || getActivePlaybookId());
 
   if (!standaloneMode) {
-    const headers = { ...(options.headers || {}) };
-    const resp = await fetch(normalizedPath, { ...options, headers });
+    const headers = { "X-Edge-Playbook": activePb, ...(options.headers || {}) };
+    const fetchOpts = { ...options, headers };
+    delete fetchOpts.playbookId;
+    const resp = await fetch(normalizedPath, fetchOpts);
     const ct = resp.headers.get("content-type") || "";
     const body = ct.includes("application/json") ? await resp.json() : await resp.text();
     if (!resp.ok) {
@@ -375,15 +434,64 @@ export async function edgeFetch(path, options = {}) {
     return body;
   }
 
-  return handleStandaloneRoute(path, options);
+  return handleStandaloneRoute(path, options, activePb);
 }
 
-async function handleStandaloneRoute(path, options) {
-  const st = await ensureLocalStateLoaded();
+async function handleStandaloneRoute(path, options, activePb = getActivePlaybookId()) {
+  const pid = normalizePlaybookId(activePb);
+  const st = await ensureLocalStateLoaded(pid);
+  const rootSt = pid === DEFAULT_PLAYBOOK_ID ? st : await ensureLocalStateLoaded(DEFAULT_PLAYBOOK_ID);
   const method = (options.method || "GET").toUpperCase();
   const bodyObj = options.body && typeof options.body === "string" ? JSON.parse(options.body) : null;
   const [pathname, queryStr] = path.split("?");
   const params = new URLSearchParams(queryStr || "");
+
+  if (pathname === "/api/playbooks" && method === "GET") {
+    const items = [];
+    for (const spec of listPlaybookSpecs()) {
+      let stats = {
+        completed_modules: 0,
+        total_modules: (spec.mandatory_module_ids || []).length,
+        mastered_drills: 0,
+        total_drills: (spec.mandatory_drill_ids || []).length,
+        blind_trades: 0,
+        live_sim_trades: 0,
+        passed_gates: 0,
+        total_gates: 6,
+        overall_ready: false,
+      };
+      if (spec.status === "active") {
+        const pbSt = await ensureLocalStateLoaded(spec.id);
+        const rep = evaluatePhase2ReadinessLocal(
+          pbSt.blind_trades,
+          pbSt.day_logs,
+          pbSt.learn_progress,
+          pbSt.config,
+          pbSt.coach_trades,
+          spec.id
+        );
+        const curT = rep.gates.theory_drills.current;
+        stats = {
+          completed_modules: curT.completed_modules,
+          total_modules: curT.total_modules,
+          mastered_drills: curT.mastered_drills,
+          total_drills: curT.total_drills,
+          blind_trades: rep.blind_trade_count,
+          live_sim_trades: 0,
+          passed_gates: rep.passed_gates,
+          total_gates: rep.total_gates,
+          overall_ready: rep.overall_ready,
+        };
+      }
+      items.push({
+        ...spec,
+        mandatory_modules_count: (spec.mandatory_module_ids || []).length,
+        mandatory_drills_count: (spec.mandatory_drill_ids || []).length,
+        stats,
+      });
+    }
+    return { active_playbook: pid, playbooks: items };
+  }
 
   if (pathname === "/api/health") {
     const today = new Date().toISOString().slice(0, 10);
@@ -406,8 +514,8 @@ async function handleStandaloneRoute(path, options) {
   if (pathname === "/api/config" && method === "PUT") {
     st.config = { ...st.config, ...(bodyObj && bodyObj.config ? bodyObj.config : {}) };
     st.revisions.config += 1;
-    await persistLocalState();
-    return { revision: st.revisions.config, config: st.config };
+    await persistLocalState(pid);
+    return { playbook_id: pid, revision: st.revisions.config, config: st.config };
   }
 
   if (pathname === "/api/replay/pack") {
@@ -418,7 +526,7 @@ async function handleStandaloneRoute(path, options) {
     const pack = await loadStaticReplayPack();
     const session = (pack.sessions || []).find((s) => s.session_id === bodyObj.session_id);
     if (!session) throw Object.assign(new Error("Session nicht gefunden."), { status: 404 });
-    return evaluateReplayTrade(session, bodyObj, st.config);
+    return evaluateReplayTrade(session, { playbook_id: pid, ...bodyObj }, st.config);
   }
 
   if (pathname === "/api/replay/commit-trade" && method === "POST") {
@@ -436,7 +544,7 @@ async function handleStandaloneRoute(path, options) {
       );
     }
 
-    const evalRes = evaluateReplayTrade(session, bodyObj, st.config);
+    const evalRes = evaluateReplayTrade(session, { playbook_id: pid, ...bodyObj }, st.config);
     const nowIso = new Date().toISOString();
     const gradeRank = { A: 0, B: 1, C: 2 };
     const reqGrade = bodyObj.process_grade || "A";
@@ -495,8 +603,9 @@ async function handleStandaloneRoute(path, options) {
       st.coach_trades.push(trade);
       st.revisions.replay_coach += 1;
     }
-    await persistLocalState();
+    await persistLocalState(pid);
     return {
+      playbook_id: pid,
       trade,
       evaluation: evalRes,
       target_revision:
@@ -552,8 +661,9 @@ async function handleStandaloneRoute(path, options) {
       st.learn_progress.updated_at = nowIso;
       st.revisions.learn_progress += 1;
     }
-    await persistLocalState();
+    await persistLocalState(pid);
     return {
+      playbook_id: pid,
       day_log: dayLog,
       journal_revision: st.revisions.journal,
       learn_revision: st.revisions.learn_progress,
@@ -561,7 +671,7 @@ async function handleStandaloneRoute(path, options) {
   }
 
   if (pathname === "/api/learn/progress" && method === "GET") {
-    return { revision: st.revisions.learn_progress, progress: st.learn_progress };
+    return { playbook_id: pid, revision: st.revisions.learn_progress, progress: st.learn_progress };
   }
 
   if (pathname === "/api/learn/progress" && method === "PUT") {
@@ -584,8 +694,8 @@ async function handleStandaloneRoute(path, options) {
       updated_at: new Date().toISOString(),
     };
     st.revisions.learn_progress += 1;
-    await persistLocalState();
-    return { revision: st.revisions.learn_progress, progress: st.learn_progress };
+    await persistLocalState(pid);
+    return { playbook_id: pid, revision: st.revisions.learn_progress, progress: st.learn_progress };
   }
 
   if (pathname.startsWith("/api/trades/") && method === "PATCH") {
@@ -602,7 +712,7 @@ async function handleStandaloneRoute(path, options) {
     };
     st.blind_trades[idx] = updated;
     st.revisions.trades_backtest += 1;
-    await persistLocalState();
+    await persistLocalState(pid);
     return { revision: st.revisions.trades_backtest, trade: updated };
   }
 
@@ -612,9 +722,10 @@ async function handleStandaloneRoute(path, options) {
       st.day_logs,
       st.learn_progress,
       st.config,
-      st.coach_trades
+      st.coach_trades,
+      pid
     );
-    rep.revisions = { ...st.revisions };
+    rep.revisions = { ...st.revisions, briefings: rootSt.revisions.briefings || 0 };
     return rep;
   }
 
@@ -663,16 +774,16 @@ async function handleStandaloneRoute(path, options) {
     };
     st.day_logs.push(entry);
     st.revisions.journal += 1;
-    await persistLocalState();
+    await persistLocalState(pid);
     return { revision: st.revisions.journal, entry };
   }
 
   if (pathname === "/api/briefings" || pathname === "/api/briefings/archive") {
     const latest = await loadStaticLatestBriefing();
     if (!latest) {
-      return { revision: st.revisions.briefings || 0, briefings: [], days: [] };
+      return { revision: rootSt.revisions.briefings || 0, briefings: [], days: [] };
     }
-    const localRev = (st.briefing_reviews || []).find(
+    const localRev = (rootSt.briefing_reviews || []).find(
       (r) => (r.briefing_id && r.briefing_id === latest.id) || r.trading_date === latest.trading_date
     );
     const enriched = localRev
@@ -706,7 +817,7 @@ async function handleStandaloneRoute(path, options) {
               ? `${dayLogs.length} Journal-Log(s)`
               : "Keine Session";
     return {
-      revision: st.revisions.briefings || 0,
+      revision: rootSt.revisions.briefings || 0,
       briefings: [enriched],
       days: [
         {
@@ -742,14 +853,14 @@ async function handleStandaloneRoute(path, options) {
       note: String(bodyObj.note || "").trim(),
       reviewed_at: nowIso,
     };
-    st.briefing_reviews = (st.briefing_reviews || []).filter(
+    rootSt.briefing_reviews = (rootSt.briefing_reviews || []).filter(
       (r) => r.briefing_id !== briefingId && r.trading_date !== tDate
     );
-    st.briefing_reviews.push(reviewItem);
-    st.revisions.briefings = (st.revisions.briefings || 0) + 1;
-    await persistLocalState();
+    rootSt.briefing_reviews.push(reviewItem);
+    rootSt.revisions.briefings = (rootSt.revisions.briefings || 0) + 1;
+    await persistLocalState(DEFAULT_PLAYBOOK_ID);
     return {
-      revision: st.revisions.briefings,
+      revision: rootSt.revisions.briefings,
       briefing: latest ? { ...latest, review: { accuracy: reviewItem.accuracy, note: reviewItem.note, reviewed_at: nowIso } } : null,
     };
   }
@@ -759,7 +870,14 @@ async function handleStandaloneRoute(path, options) {
   }
 
   if (pathname === "/api/stage-vault") {
-    const r = evaluatePhase2ReadinessLocal(st.blind_trades, st.day_logs, st.learn_progress, st.config, st.coach_trades);
+    const r = evaluatePhase2ReadinessLocal(
+      st.blind_trades,
+      st.day_logs,
+      st.learn_progress,
+      st.config,
+      st.coach_trades,
+      pid
+    );
     return {
       stage_0_backtest: {
         passed: r.gates.blind_sample.passed && r.gates.net_edge_stress.passed,
@@ -788,7 +906,14 @@ async function handleStandaloneRoute(path, options) {
   }
 
   if (pathname === "/api/analytics") {
-    const r = evaluatePhase2ReadinessLocal(st.blind_trades, st.day_logs, st.learn_progress, st.config, st.coach_trades);
+    const r = evaluatePhase2ReadinessLocal(
+      st.blind_trades,
+      st.day_logs,
+      st.learn_progress,
+      st.config,
+      st.coach_trades,
+      pid
+    );
     const wins = st.blind_trades.filter((t) => Number(t.net_pnl_usd_cents || 0) > 0).length;
     const losses = st.blind_trades.filter((t) => Number(t.net_pnl_usd_cents || 0) < 0).length;
     const breakevens = st.blind_trades.filter((t) => Number(t.net_pnl_usd_cents || 0) === 0).length;

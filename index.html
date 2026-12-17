@@ -27,6 +27,14 @@
         </button>
       </div>
 
+      <button id="btn-playbook-desktop" class="playbook-switcher" type="button" aria-label="Playbook wechseln">
+        <span class="playbook-switcher-meta">Playbook</span>
+        <span class="playbook-switcher-row">
+          <strong id="playbook-desktop-label">IB-Retest 30m</strong>
+          <kbd>P</kbd>
+        </span>
+      </button>
+
       <nav class="nav-list" id="desktop-nav">
         <button class="nav-item is-active" type="button" data-view="briefing">
           <span class="nav-dot" aria-hidden="true"></span>
@@ -94,6 +102,9 @@
         <span class="mobile-title" id="mobile-view-title">Briefing</span>
       </div>
       <div class="mobile-actions">
+        <button id="btn-playbook-mobile" class="mobile-pb-pill" type="button" aria-label="Playbook wechseln">
+          <span id="playbook-mobile-label">IB-Retest 30m</span>
+        </button>
         <button id="btn-mobile-cmd" class="icon-btn" type="button" aria-label="Befehlspalette">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
         </button>
@@ -197,6 +208,23 @@
         <button id="confirm-cancel" class="btn btn-secondary" type="button">Abbrechen</button>
         <button id="confirm-ok" class="btn btn-danger" type="button">Endgültig löschen</button>
       </div>
+    </div>
+  </dialog>
+
+  <!-- 3-in-1 Playbook Hub Dialog -->
+  <dialog id="playbook-hub-dialog" class="modal-dialog" aria-label="Playbook wählen">
+    <div class="modal-card playbook-hub-card">
+      <div class="playbook-hub-head">
+        <div>
+          <span class="eyebrow">3-in-1 Cockpit</span>
+          <h2>Playbook wählen</h2>
+        </div>
+        <button id="playbook-hub-close" class="kbd-close" type="button">Esc</button>
+      </div>
+      <p class="muted">
+        Jedes Playbook hat eigene, strikt isolierte Trades, Lernmodule, SM-2-Drills und Readiness-Gates. Das Tages-Briefing und die 235 Replay-Tage werden geteilt.
+      </p>
+      <div id="playbook-hub-list" class="playbook-hub-grid"></div>
     </div>
   </dialog>
 

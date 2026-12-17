@@ -1,6 +1,13 @@
 /* Edge (MNQ): Anti-Slop Editorial Cockpit Frontend (100 % sicheres DOM-Rendering) */
 
 import { renderLearnView } from "./learn_ui.js";
+import {
+  formatSetupLabel,
+  getActivePlaybookId,
+  getPlaybookSpec,
+  listPlaybookSpecs,
+  setActivePlaybookId,
+} from "./playbooks.js";
 import { renderReplayView } from "./replay_ui.js";
 import { detectRuntimeMode, edgeFetch, isStandalonePwa } from "./shim.js";
 import { computeTheoryGateSummary, createEmptyLearnProgress } from "./sm2.js";
@@ -67,6 +74,8 @@ const LIGHT_LABELS = {
 };
 
 const state = {
+  activePlaybook: getActivePlaybookId(),
+  playbooksCatalog: [],
   activeView: "briefing",
   todayEt: "",
   globexTodayEt: "",
@@ -114,7 +123,7 @@ const state = {
   learnProgress: createEmptyLearnProgress(),
   learnUiState: {
     subTab: "modules",
-    activeModuleId: "mod_01_mnq_math",
+    activeModuleId: getPlaybookSpec(getActivePlaybookId()).mandatory_module_ids[0] || "mod_01_mnq_math",
     moduleQuizAnswers: {},
     drillCategory: "ALL",
     drillSessionQueue: null,
@@ -131,8 +140,8 @@ const state = {
     timeframe: "5m",
     sessionId: null,
     revealedIndex: 0,
-    overlays: { vwap: true, ib: true, eu: true, asia: false, pdhl: true },
-    setup: "IB_RETEST_B",
+    overlays: { vwap: true, ib: true, orb: true, eu: true, asia: false, pdhl: true },
+    setup: getPlaybookSpec(getActivePlaybookId()).primary_setup,
     stopBuffer: "4.00",
     stopAnchor: "CURRENT_BAR",
     orderDirection: null,
@@ -539,9 +548,127 @@ async function saveLearnProgress(nextProgress) {
   }
 }
 
+function syncPlaybookSwitchLabels() {
+  const spec = getPlaybookSpec(state.activePlaybook);
+  const desk = document.getElementById("playbook-desktop-label");
+  if (desk) desk.textContent = spec.short_label;
+  const mob = document.getElementById("playbook-mobile-label");
+  if (mob) mob.textContent = spec.short_label;
+}
+
+async function loadPlaybooksCatalog() {
+  try {
+    const res = await apiFetch("/api/playbooks");
+    state.playbooksCatalog = Array.isArray(res.playbooks) ? res.playbooks : [];
+  } catch (_) {
+    state.playbooksCatalog = listPlaybookSpecs().map((spec) => ({
+      ...spec,
+      stats: {
+        completed_modules: 0,
+        total_modules: (spec.mandatory_module_ids || []).length,
+        mastered_drills: 0,
+        total_drills: (spec.mandatory_drill_ids || []).length,
+        blind_trades: 0,
+        live_sim_trades: 0,
+        passed_gates: 0,
+        total_gates: 6,
+        overall_ready: false,
+      },
+    }));
+  }
+  syncPlaybookSwitchLabels();
+}
+
+async function switchPlaybook(playbookId) {
+  const spec = getPlaybookSpec(playbookId);
+  if (spec.status !== "active") {
+    toast(`${spec.short_label} folgt in Session 2.`, "ok");
+    return;
+  }
+  setActivePlaybookId(spec.id);
+  state.activePlaybook = spec.id;
+  state.learnUiState.activeModuleId = spec.mandatory_module_ids[0] || "";
+  state.learnUiState.moduleQuizAnswers = {};
+  state.learnUiState.drillCategory = "ALL";
+  state.learnUiState.drillSessionQueue = null;
+  state.learnUiState.drillChosenOption = null;
+  state.learnUiState.drillRevealed = false;
+  state.replayUiState.setup = spec.primary_setup;
+  state.replayUiState.targetRr = spec.default_rr;
+  state.replayUiState.sessionId = null;
+  state.replayUiState.revealedIndex = 0;
+  state.replayUiState.lastResult = null;
+  state.replayUiState.orderDirection = null;
+  state.replayUiState.pendingNoTrade = false;
+  state.replayUiState.noTradeRevealed = false;
+  state.replayUiState.crosshairIdx = null;
+  state.replayUiState.panOffset = 0;
+  state.replayUiState.coachPreviewed = new Set();
+  syncPlaybookSwitchLabels();
+  await refreshAll();
+  toast(`Playbook aktiv: ${spec.name}`, "ok");
+}
+
+async function openPlaybookHub() {
+  const dialog = document.getElementById("playbook-hub-dialog");
+  const listEl = document.getElementById("playbook-hub-list");
+  if (!dialog || !listEl) return;
+  await loadPlaybooksCatalog();
+  clearNode(listEl);
+
+  const items = state.playbooksCatalog.length ? state.playbooksCatalog : listPlaybookSpecs();
+  for (const pb of items) {
+    const isSelected = pb.id === state.activePlaybook;
+    const isComingSoon = pb.status !== "active";
+    const st = pb.stats || {};
+    const statusBadge = isComingSoon
+      ? el("span", { class: "badge", text: "Session 2" })
+      : isSelected
+        ? el("span", { class: "badge badge-accent", text: "Aktiv" })
+        : el("span", { class: "badge badge-pos", text: "Bereit" });
+
+    const btn = el(
+      "button",
+      {
+        type: "button",
+        class: `playbook-hub-item ${isSelected ? "is-selected" : ""} ${isComingSoon ? "is-coming-soon" : ""}`,
+        disabled: isComingSoon,
+        onClick: async () => {
+          if (isComingSoon) return;
+          dialog.close();
+          if (!isSelected) {
+            await switchPlaybook(pb.id);
+          }
+        },
+      },
+      [
+        el("div", { class: "playbook-hub-item-head" }, [
+          el("strong", { text: pb.name }),
+          statusBadge,
+        ]),
+        el("p", { class: "muted", text: pb.tagline }),
+        el("div", { class: "playbook-hub-meta tabular" }, [
+          el("span", {
+            text: `Stop ${pb.stop_min_points} bis ${pb.stop_max_points} Pkt.`,
+          }),
+          el("span", {
+            text: isComingSoon
+              ? "Kommt in Session 2"
+              : `Module ${st.completed_modules || 0}/${st.total_modules || 0} · Blind ${st.blind_trades || 0}/50 · Gates ${st.passed_gates || 0}/${st.total_gates || 6}`,
+          }),
+        ]),
+      ]
+    );
+    listEl.appendChild(btn);
+  }
+  dialog.showModal();
+}
+
 async function refreshAll() {
+  syncPlaybookSwitchLabels();
   await loadHealthAndConfig();
   await Promise.all([
+    loadPlaybooksCatalog(),
     loadBriefings(),
     loadModeData("BACKTEST"),
     loadModeData("LIVE-SIM"),
@@ -560,48 +687,54 @@ function updateEditorialBar() {
   const clockEl = document.getElementById("editorial-clock-line");
   const latest = state.briefings[state.briefings.length - 1];
 
+  const activeSpec = getPlaybookSpec(state.activePlaybook);
+  const pbPrefix = `[${activeSpec.short_label}] `;
+
   if (state.activeView === "briefing") {
     if (!latest) {
-      lineEl.textContent = "Noch kein Briefing geladen. Bereite die heutige NY-Session per Klick vor.";
+      lineEl.textContent = `${pbPrefix}Noch kein Briefing geladen. Bereite die heutige NY-Session per Klick vor.`;
     } else if (latest.traffic_light === "RED") {
-      lineEl.textContent = "Schutzschranke aktiv: Hohes News-Risiko, Hände stillhalten.";
+      lineEl.textContent = `${pbPrefix}Schutzschranke aktiv: Hohes News-Risiko, Hände stillhalten.`;
     } else if (latest.traffic_light === "YELLOW") {
-      lineEl.textContent = "Erhöhte Vorsicht: Nur perfekte A+ Setups im engen Korridor.";
+      lineEl.textContent = `${pbPrefix}Erhöhte Vorsicht: Nur perfekte A+ Setups im engen Korridor.`;
     } else {
-      lineEl.textContent = "Die Märkte sind strukturiert. Warte ruhig auf deinen Retest ab 16:05 Uhr.";
+      const startDe = etClockToBerlin(state.globexTodayEt || state.todayEt, activeSpec.entry_start_et);
+      lineEl.textContent = `${pbPrefix}Die Märkte sind strukturiert. Warte ruhig auf dein Setup ab ${startDe} Uhr.`;
     }
   } else if (state.activeView === "live") {
     const lock = state.lockoutToday[state.liveMode];
     lineEl.textContent = (lock && lock.locked)
-      ? "1-and-Done ausgelöst. Session für heute geschützt geschlossen."
-      : `Session-Cockpit (${state.liveMode}) bereit. Erst prüfen, dann Set-and-Forget per Bracket-Order.`;
+      ? `${pbPrefix}1-and-Done ausgelöst. Session für heute geschützt geschlossen.`
+      : `${pbPrefix}Session-Cockpit (${state.liveMode}) bereit. Erst prüfen, dann Set-and-Forget per Bracket-Order.`;
   } else if (state.activeView === "backtest") {
     const btCount = (state.analytics.BACKTEST && state.analytics.BACKTEST.summary.complete_trades) || 0;
     const goal = btCount >= 50 ? 100 : 50;
-    lineEl.textContent = `Hypothesen-Labor: ${btCount} von ${goal} abgeschlossenen Backtest-Trades erfasst.`;
+    lineEl.textContent = `${pbPrefix}Hypothesen-Labor: ${btCount} von ${goal} abgeschlossenen Backtest-Trades erfasst.`;
   } else if (state.activeView === "journal") {
-    lineEl.textContent = "Prozess vor Ergebnis. Jeder saubere No-Trade zählt als voller Disziplin-Sieg.";
+    lineEl.textContent = `${pbPrefix}Prozess vor Ergebnis. Jeder saubere No-Trade zählt als voller Disziplin-Sieg.`;
   } else if (state.activeView === "learn") {
-    const g1 = computeTheoryGateSummary(state.learnProgress);
+    const g1 = computeTheoryGateSummary(state.learnProgress, state.activePlaybook);
     lineEl.textContent = g1.passed
-      ? "Gate 1 bestanden: Alle 8 Module und Pflicht-Drills sitzen sicher."
-      : `Setup-Akademie: ${g1.completedModules}/8 Module, ${g1.masteredDrills}/${g1.totalDrills} Drills beherrscht (${g1.dueDrills} fällig).`;
+      ? `${pbPrefix}Gate 1 bestanden: Alle ${g1.totalModules} Module und Pflicht-Drills sitzen sicher.`
+      : `${pbPrefix}Akademie: ${g1.completedModules}/${g1.totalModules} Module, ${g1.masteredDrills}/${g1.totalDrills} Drills beherrscht (${g1.dueDrills} fällig).`;
   } else if (state.activeView === "replay") {
     const r = state.readinessReport;
     lineEl.textContent = r && r.overall_ready
-      ? "Alle 6 Readiness-Gates erfüllt: Du bist bereit für Phase 2 (Live-Sim)."
-      : `Replay-Trainer (${state.replayUiState.mode === "BLIND" ? "Blind-Prüfung" : "Geführter Coach"}): ${r ? r.passed_gates : 0}/6 Phase-2-Gates erfüllt.`;
+      ? `${pbPrefix}Alle 6 Readiness-Gates erfüllt: Du bist bereit für Phase 2 (Live-Sim).`
+      : `${pbPrefix}Replay-Trainer (${state.replayUiState.mode === "BLIND" ? "Blind-Prüfung" : "Geführter Coach"}): ${r ? r.passed_gates : 0}/6 Phase-2-Gates erfüllt.`;
   } else {
-    lineEl.textContent = "Objektive Aufstiegs-Gates und ehrliche Risiko-Simulation.";
+    lineEl.textContent = `${pbPrefix}Objektive Aufstiegs-Gates und ehrliche Risiko-Simulation.`;
   }
 
   const winNow = getBerlinSessionWindows(state.globexTodayEt || state.todayEt);
+  const pbStartDe = etClockToBerlin(state.globexTodayEt || state.todayEt, activeSpec.entry_start_et);
+  const pbEndDe = etClockToBerlin(state.globexTodayEt || state.todayEt, activeSpec.time_stop_et);
   const nowBerlin = new Date().toLocaleTimeString("de-DE", {
     timeZone: "Europe/Berlin",
     hour: "2-digit",
     minute: "2-digit",
   });
-  clockEl.textContent = `${nowBerlin}\u00A0${winNow.tz_label} · Fenster ${winNow.entry_start} bis ${winNow.time_stop}${winNow.is_dst_mismatch ? " · DST -1 Std." : ""}`;
+  clockEl.textContent = `${nowBerlin}\u00A0${winNow.tz_label} · Fenster ${pbStartDe} bis ${pbEndDe}${winNow.is_dst_mismatch ? " · DST -1 Std." : ""}`;
 
   // 1-Zeilen-Stufen-Kompass (Stufe 0 -> Stufe 1)
   const compassEl = document.getElementById("stage-compass-pill");
@@ -1649,26 +1782,41 @@ function renderBriefingView() {
           ? "is-red"
           : "is-yellow";
 
+    const activePbSpecBrief = getPlaybookSpec(state.activePlaybook);
+    const pbPlans = displayed.playbook_plans || {};
+    const activePbPlan = pbPlans[state.activePlaybook] || null;
+    const heroTriggerText = (activePbPlan && activePbPlan.trigger_sentence) || displayed.trigger_sentence;
+    const heroWindowText =
+      (activePbPlan && `${activePbSpecBrief.short_label} Fenster: ${activePbPlan.window_label_berlin} · Stop ${activePbPlan.stop_corridor_label}`) ||
+      `Europa-Fenster: IB ${briefWin.ny_open} bis ${briefWin.ib_end} · Einstieg ${briefWin.entry_start} bis ${briefWin.time_stop} ${briefWin.tz_label}`;
+
     const heroBriefingCard = el("div", { class: `panel briefing-hero-card ${heroLightTone}`, style: "margin-bottom:14px;" }, [
       el("div", { class: "panel-head" }, [
-        el("h2", { class: "panel-title", text: `5-Sekunden-Spielplan & Tages-Ampel (${displayed.trading_date})` }),
+        el("h2", { class: "panel-title", text: `5-Sekunden-Spielplan (${activePbSpecBrief.short_label} · ${displayed.trading_date})` }),
         el("span", { class: `pill ${lightPillClass}`, text: lightLabel }),
       ]),
       briefWin.is_dst_mismatch
         ? el("div", {
             class: "pill pill-warn",
             style: "margin-bottom:8px;",
-            text: `US/EU-Zeitumstellung aktiv (-1 Std.): IB ${briefWin.ny_open} bis ${briefWin.ib_end}, Fenster ${briefWin.entry_start} bis ${briefWin.time_stop} ${briefWin.tz_label}`,
+            text: `US/EU-Zeitumstellung aktiv (-1 Std.): NY-Open ${briefWin.ny_open}, ${heroWindowText}`,
           })
         : el("div", {
             class: "small muted tabular",
             style: "margin-bottom:6px;",
-            text: `Europa-Fenster: IB ${briefWin.ny_open} bis ${briefWin.ib_end} · Einstieg ${briefWin.entry_start} bis ${briefWin.time_stop} ${briefWin.tz_label}`,
+            text: heroWindowText,
           }),
-      displayed.trigger_sentence
+      activePbPlan && activePbPlan.news_1000_warning
+        ? el("div", {
+            class: "pill pill-warn",
+            style: "margin-bottom:8px;",
+            text: activePbPlan.news_1000_warning,
+          })
+        : null,
+      heroTriggerText
         ? el("p", {
             class: "briefing-hero-trigger",
-            text: displayed.trigger_sentence,
+            text: heroTriggerText,
           })
         : null,
       el("p", { class: "small muted", style: "margin:0 0 10px;", text: displayed.expectation_text }),
@@ -1679,6 +1827,42 @@ function renderBriefingView() {
           el("div", { class: "data-row" }, [el("span", { class: "small muted", text: r })])
         )
       ),
+      Object.keys(pbPlans).length
+        ? el(
+            "div",
+            { class: "playbook-plans-grid secondary-panel" },
+            ["ib_retest_30m", "orb_15m", "mean_reversion"]
+              .map((pid) => pbPlans[pid])
+              .filter(Boolean)
+              .map((pl) => {
+                const isCur = pl.playbook_id === state.activePlaybook;
+                const specTile = getPlaybookSpec(pl.playbook_id);
+                return el("div", { class: `playbook-plan-tile ${isCur ? "is-active-pb" : ""}` }, [
+                  el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;" }, [
+                    el("strong", { class: "small", text: pl.playbook_name }),
+                    isCur
+                      ? el("span", { class: "badge badge-accent", text: "Aktiv" })
+                      : specTile.status === "active"
+                        ? el("button", {
+                            type: "button",
+                            class: "btn btn-secondary btn-sm",
+                            text: "Öffnen",
+                            onClick: () => switchPlaybook(pl.playbook_id),
+                          })
+                        : el("span", { class: "badge", text: "Session 2" }),
+                  ]),
+                  el("span", {
+                    class: "small muted tabular",
+                    text: `${pl.window_label_berlin} · Stop ${pl.stop_corridor_label}`,
+                  }),
+                  el("p", { class: "small", style: "margin:0;", text: pl.trigger_sentence }),
+                  pl.news_1000_warning
+                    ? el("span", { class: "small warn", text: pl.news_1000_warning })
+                    : null,
+                ]);
+              })
+          )
+        : null,
       standalone
         ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;" }, [
             el("button", {
@@ -1802,6 +1986,24 @@ function renderBriefingView() {
                     text: `${pr.setup_scan.filtered_stop_too_wide_count}x Stop > 25 Pkt. · ${pr.setup_scan.filtered_obstacle_count}x Wand < 1,5 R · ${pr.setup_scan.filtered_stop_too_tight_count}x Stop < 12 Pkt.`,
                   }),
                 ])
+              : null,
+            pr.setup_scan && pr.setup_scan.by_playbook && pr.setup_scan.by_playbook.orb_15m
+              ? (() => {
+                  const osc = pr.setup_scan.by_playbook.orb_15m;
+                  const of = osc.primary_first_outcome;
+                  const ofTxt = of && !osc.filtered_red_day
+                    ? ` · 1. Chance ${etTimeToBerlin(pr.prev_trading_date, of.entry_time_et)} Uhr ${of.direction} (${of.exit_reason} ${fmtNum(of.net_r_2_0, "\u00A0R")})`
+                    : "";
+                  return el("div", { class: "data-row" }, [
+                    el("span", { class: "small muted", text: "ORB 15m Scanner (Vortag)" }),
+                    el("strong", {
+                      class: "small tabular",
+                      text: osc.filtered_red_day
+                        ? `Rote Ampel · theoretisch ${osc.primary_count}x Retest / ${osc.control_count}x Break`
+                        : `Retest: ${osc.primary_count}x · Direkt-Break: ${osc.control_count}x${ofTxt}`,
+                    }),
+                  ]);
+                })()
               : null,
           ]),
           pr.learning_note
@@ -2419,12 +2621,15 @@ function renderLiveView() {
   ]);
 
   // Rechts: Trade-Erfassung & 1-and-Done Lockout
+  const activePbSpecLive = getPlaybookSpec(state.activePlaybook);
   const trDate = el("input", { type: "date", value: state.todayEt });
-  const trSetup = el("select", {}, [
-    el("option", { value: "IB_RETEST_B", text: "Variante B (IB-Breakout & Retest)" }),
-    el("option", { value: "VWAP_PULLBACK_A", text: "Variante A (VWAP-Pullback)" }),
-    el("option", { value: "OTHER", text: "Sonstiges" }),
-  ]);
+  const trSetup = el(
+    "select",
+    {},
+    activePbSpecLive.allowed_setups.map((code) =>
+      el("option", { value: code, text: formatSetupLabel(code) })
+    )
+  );
   const trDir = el("select", {}, [
     el("option", { value: "LONG", text: "LONG" }),
     el("option", { value: "SHORT", text: "SHORT" }),
@@ -2737,12 +2942,15 @@ function renderBacktestView() {
   );
 
   // Links: 10-Sekunden-Backtest-Logger
+  const activePbSpecBt = getPlaybookSpec(state.activePlaybook);
   const btDate = el("input", { type: "date", value: state.todayEt });
-  const btSetup = el("select", {}, [
-    el("option", { value: "IB_RETEST_B", text: "Variante B (IB-Breakout & Retest)" }),
-    el("option", { value: "VWAP_PULLBACK_A", text: "Variante A (VWAP-Pullback)" }),
-    el("option", { value: "OTHER", text: "Sonstiges" }),
-  ]);
+  const btSetup = el(
+    "select",
+    {},
+    activePbSpecBt.allowed_setups.map((code) =>
+      el("option", { value: code, text: formatSetupLabel(code) })
+    )
+  );
   const btDir = el("select", {}, [
     el("option", { value: "LONG", text: "LONG" }),
     el("option", { value: "SHORT", text: "SHORT" }),
@@ -3565,6 +3773,8 @@ function renderActiveView() {
       renderLearnView(container, {
         el,
         clearNode,
+        playbookId: state.activePlaybook,
+        playbookSpec: getPlaybookSpec(state.activePlaybook),
         learnState: state.learnUiState,
         getProgress: () => state.learnProgress,
         saveProgress: async (nextProg) => {
@@ -3580,6 +3790,8 @@ function renderActiveView() {
       renderReplayView(container, {
         el,
         clearNode,
+        playbookId: state.activePlaybook,
+        playbookSpec: getPlaybookSpec(state.activePlaybook),
         replayState: state.replayUiState,
         getPack: () => state.replayPack,
         getConfig: () => state.config,
@@ -3629,6 +3841,7 @@ function openCommandPalette() {
 
   const standaloneOnly = isStandalonePwa();
   const commands = [
+    { label: "Playbook wechseln (3er-Hub öffnen)", hint: "P", run: () => openPlaybookHub() },
     { label: "Zu Briefing wechseln", hint: "1", run: () => setView("briefing") },
     ...(standaloneOnly
       ? []
@@ -3694,6 +3907,12 @@ function wireShellEvents() {
   document.getElementById("btn-mobile-theme").addEventListener("click", toggleTheme);
   document.getElementById("btn-command-palette").addEventListener("click", openCommandPalette);
   document.getElementById("btn-mobile-cmd").addEventListener("click", openCommandPalette);
+  const btnPbDesk = document.getElementById("btn-playbook-desktop");
+  if (btnPbDesk) btnPbDesk.addEventListener("click", openPlaybookHub);
+  const btnPbMob = document.getElementById("btn-playbook-mobile");
+  if (btnPbMob) btnPbMob.addEventListener("click", openPlaybookHub);
+  const btnPbClose = document.getElementById("playbook-hub-close");
+  if (btnPbClose) btnPbClose.addEventListener("click", () => document.getElementById("playbook-hub-dialog").close());
   document.getElementById("cmd-close").addEventListener("click", () => document.getElementById("cmd-dialog").close());
   document.getElementById("lightbox-close").addEventListener("click", () => document.getElementById("lightbox-dialog").close());
 
@@ -3786,6 +4005,7 @@ function wireShellEvents() {
     else if (e.key === "7") setView("replay");
     else if (e.key.toLowerCase() === "f") toggleFocusMode();
     else if (e.key.toLowerCase() === "t") toggleTheme();
+    else if (e.key.toLowerCase() === "p") openPlaybookHub();
   });
 
   if ("serviceWorker" in navigator) {

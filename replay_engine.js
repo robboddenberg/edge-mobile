@@ -1,5 +1,6 @@
 /* Edge (MNQ): Deterministische JS-Replay- & 6-Gate-Readiness-Engine (Integer-Ticks & Integer-Cents) */
 
+import { DEFAULT_PLAYBOOK_ID, getPlaybookSpec } from "./playbooks.js";
 import {
   MANDATORY_DRILL_IDS,
   MANDATORY_MODULE_IDS,
@@ -11,7 +12,27 @@ export const HARD_VIOLATION_DIAGNOSTICS = new Set([
   "STOP_EXCEEDS_MAX",
   "RED_DAY_VIOLATION",
   "COUNTER_VWAP",
+  "NEWS_1000_VIOLATION",
 ]);
+
+/** Berechnet 15m Opening Range (09:30..09:45 ET) streng aus den 3 abgeschlossenen 5m-Kerzen (0 % Look-Ahead). */
+export function computeOrb15LevelsFromBars(bars) {
+  const orbBars = (bars || []).filter((b) => b.t === "09:30" || b.t === "09:35" || b.t === "09:40");
+  if (orbBars.length !== 3) return null;
+  let highTicks = -Infinity;
+  let lowTicks = Infinity;
+  for (const b of orbBars) {
+    const ht = priceToTicks(b.h);
+    const lt = priceToTicks(b.l);
+    if (ht > highTicks) highTicks = ht;
+    if (lt < lowTicks) lowTicks = lt;
+  }
+  return {
+    or_high: ticksToPriceStr(highTicks),
+    or_low: ticksToPriceStr(lowTicks),
+    or_size_points: ticksToPriceStr(highTicks - lowTicks),
+  };
+}
 
 /** Symmetrisches ROUND_HALF_UP (identisch zu Python Decimal ROUND_HALF_UP fuer +/- Zahlen). */
 export function roundHalfUpInt(val) {
@@ -154,14 +175,21 @@ export function computeSyncReplayHash(prefix, parts) {
 }
 
 export function previewReplayOrder(session, req, config) {
+  const spec = getPlaybookSpec(req.playbook_id || DEFAULT_PLAYBOOK_ID);
+  const setupCode = req.setup || spec.primary_setup;
+  if (!spec.replay_setups.includes(setupCode)) {
+    throw new Error(`Setup '${setupCode}' passt nicht zum Playbook '${spec.short_label}'.`);
+  }
   const bars = session.bars_5m || [];
   const idx = Number(req.entry_bar_index);
   if (idx < 0 || idx >= bars.length) {
     throw new Error("entry_bar_index liegt außerhalb der verfügbaren 5m-Kerzen.");
   }
   const entryBar = bars[idx];
-  if (entryBar.t < "10:00" || entryBar.t > "11:35") {
-    throw new Error("Einstieg ist nur im Fenster 10:00 bis 11:35 ET (16:05 bis 17:40 MEZ) erlaubt.");
+  if (entryBar.t < spec.entry_start_et || entryBar.t > spec.entry_end_et) {
+    throw new Error(
+      `Einstieg für ${spec.short_label} ist nur im Fenster ${spec.entry_start_et} bis ${spec.entry_end_et} ET erlaubt.`
+    );
   }
   const anchor = req.stop_anchor === "PREV_BAR" ? idx - 1 : idx;
   if (anchor < 0) throw new Error("PREV_BAR ist für den ersten Bar nicht möglich.");
@@ -178,11 +206,11 @@ export function previewReplayOrder(session, req, config) {
     throw new Error("Ungültiger Struktur-Stop: Stop liegt nicht hinter dem Einstiegskurs.");
   }
 
-  const targetRr = req.target_rr || (config && config.default_replay_rr) || "2.0";
+  const targetRr = req.target_rr || (config && config.default_replay_rr) || spec.default_rr || "2.0";
   const tpDistTicks = roundHalfUpInt(stopTicks * Number(targetRr));
   const tpPriceTicks = isLong ? entryTicks + tpDistTicks : entryTicks - tpDistTicks;
-  const minTicks = (config && config.stop_min_ticks) || 48;
-  const maxTicks = (config && config.stop_max_ticks) || 100;
+  const minTicks = (config && config.stop_min_ticks) || spec.stop_min_ticks;
+  const maxTicks = (config && config.stop_max_ticks) || spec.stop_max_ticks;
   const corridorStatus =
     stopTicks > maxTicks ? "SKIP_REQUIRED" : stopTicks < minTicks ? "TOO_TIGHT_WARNING" : "OK";
 
@@ -206,16 +234,19 @@ export function previewReplayOrder(session, req, config) {
  * 1:1 Port von backend/domain/replay_engine.py -> evaluate_replay_trade().
  */
 export function evaluateReplayTrade(session, req, config = {}) {
+  const spec = getPlaybookSpec(req.playbook_id || DEFAULT_PLAYBOOK_ID);
   const cfg = {
     tick_value_usd_cents: 50,
     default_fee_roundturn_usd_cents: 150,
-    stop_min_ticks: 48,
-    stop_max_ticks: 100,
-    default_replay_rr: "2.0",
+    stop_min_ticks: spec.stop_min_ticks,
+    stop_max_ticks: spec.stop_max_ticks,
+    default_replay_rr: spec.default_rr,
     ...config,
   };
   const contracts = Number(req.contracts || 1);
-  const preview = previewReplayOrder(session, { ...req, contracts }, cfg);
+  const setupCode = req.setup || spec.primary_setup;
+  const effReq = { ...req, playbook_id: spec.id, setup: setupCode, contracts };
+  const preview = previewReplayOrder(session, effReq, cfg);
   const { entryBar, entryTicks, stopPriceTicks, stopTicks, tpPriceTicks, targetRr } = preview;
   const bars = session.bars_5m;
   const idx = Number(req.entry_bar_index);
@@ -366,7 +397,6 @@ export function evaluateReplayTrade(session, req, config = {}) {
 
   const candleConfirmed = isLong ? entryH > entryOH : entryH < entryOH;
   const retestZoneH = 1000; // 10,00 Punkte Retest-/Pullback-Zone
-  const setupCode = req.setup || "IB_RETEST_B";
 
   if (setupCode === "IB_RETEST_B") {
     const ibHigh = session.levels && session.levels.ib_high;
@@ -411,6 +441,53 @@ export function evaluateReplayTrade(session, req, config = {}) {
       : checkBars.some((b) => priceToHundredths(b.h) >= priceToHundredths(b.vwap) - retestZoneH);
     diagnostics.push(hasVwapPullback ? "VWAP_PULLBACK_CONFIRMED" : "NO_VWAP_PULLBACK");
     diagnostics.push(candleConfirmed ? "CONFIRMATION_CANDLE_OK" : "NO_CONFIRMATION_CANDLE");
+  } else if (setupCode === "ORB_15M_RETEST" || setupCode === "ORB_15M_BREAK") {
+    const orbLvls = computeOrb15LevelsFromBars(bars);
+    const orbHighH = orbLvls ? priceToHundredths(orbLvls.or_high) : null;
+    const orbLowH = orbLvls ? priceToHundredths(orbLvls.or_low) : null;
+    if (setupCode === "ORB_15M_RETEST") {
+      let firstOrbBreakIdx = -1;
+      if (isLong && orbHighH !== null) {
+        for (let i = 0; i < idx; i += 1) {
+          if (bars[i].t >= "09:45" && priceToHundredths(bars[i].c) > orbHighH) {
+            firstOrbBreakIdx = i;
+            break;
+          }
+        }
+      } else if (!isLong && orbLowH !== null) {
+        for (let i = 0; i < idx; i += 1) {
+          if (bars[i].t >= "09:45" && priceToHundredths(bars[i].c) < orbLowH) {
+            firstOrbBreakIdx = i;
+            break;
+          }
+        }
+      }
+      const hasOrbBreak = firstOrbBreakIdx >= 0;
+      diagnostics.push(hasOrbBreak ? "ORB_BREAK_CONFIRMED" : "NO_ORB_CLOSE");
+      if (hasOrbBreak) {
+        const retestBars = bars.slice(firstOrbBreakIdx + 1, idx + 1);
+        let hasOrbRetest = false;
+        if (isLong && orbHighH !== null) {
+          hasOrbRetest = retestBars.some((b) => priceToHundredths(b.l) <= orbHighH + retestZoneH);
+        } else if (!isLong && orbLowH !== null) {
+          hasOrbRetest = retestBars.some((b) => priceToHundredths(b.h) >= orbLowH - retestZoneH);
+        }
+        diagnostics.push(hasOrbRetest ? "ORB_RETEST_CONFIRMED" : "NO_ORB_RETEST");
+      }
+      diagnostics.push(candleConfirmed ? "CONFIRMATION_CANDLE_OK" : "NO_CONFIRMATION_CANDLE");
+    } else {
+      let directBreakOk = false;
+      if (isLong && orbHighH !== null) directBreakOk = entryH > orbHighH;
+      else if (!isLong && orbLowH !== null) directBreakOk = entryH < orbLowH;
+      diagnostics.push(directBreakOk ? "ORB_DIRECT_BREAK_OK" : "NO_ORB_CLOSE");
+      diagnostics.push(candleConfirmed ? "CONFIRMATION_CANDLE_OK" : "NO_CONFIRMATION_CANDLE");
+    }
+    if (spec.has_1000_news_guard && entryBar.t < "10:00") {
+      const has1000High = (session.news_events || []).some(
+        (ev) => ev.impact === "HIGH" && ev.time_et === "10:00"
+      );
+      if (has1000High) diagnostics.push("NEWS_1000_VIOLATION");
+    }
   }
 
   if (stopTicks > cfg.stop_max_ticks) diagnostics.push("STOP_EXCEEDS_MAX");
@@ -456,6 +533,8 @@ export function evaluateReplayTrade(session, req, config = {}) {
   else if (
     diagnostics.includes("NO_IB_CLOSE") ||
     diagnostics.includes("NO_IB_RETEST") ||
+    diagnostics.includes("NO_ORB_CLOSE") ||
+    diagnostics.includes("NO_ORB_RETEST") ||
     diagnostics.includes("NO_VWAP_PULLBACK") ||
     diagnostics.includes("NO_CONFIRMATION_CANDLE") ||
     diagnostics.includes("OBSTACLE_TOO_CLOSE") ||
@@ -464,18 +543,23 @@ export function evaluateReplayTrade(session, req, config = {}) {
     recommendedGrade = "B";
   }
 
-  const warnTags = ["STOP_EXCEEDS_MAX", "STOP_TOO_TIGHT", "RED_DAY_VIOLATION", "COUNTER_VWAP"].filter((w) =>
-    diagnostics.includes(w)
-  );
+  const warnTags = [
+    "STOP_EXCEEDS_MAX",
+    "STOP_TOO_TIGHT",
+    "RED_DAY_VIOLATION",
+    "COUNTER_VWAP",
+    "NEWS_1000_VIOLATION",
+  ].filter((w) => diagnostics.includes(w));
   const sourceOrigin = req.replay_mode === "BLIND" ? "REPLAY_BLIND" : "REPLAY_COACH";
   const entryTimeEt = add5MinHHMM(entryBar.t);
 
   return {
+    playbook_id: spec.id,
     session_id: session.session_id,
     trading_date: session.trading_date,
     replay_mode: req.replay_mode,
     source_origin: sourceOrigin,
-    setup: req.setup || "IB_RETEST_B",
+    setup: setupCode,
     direction: req.direction,
     contracts,
     target_rr: targetRr,
@@ -513,7 +597,7 @@ export function evaluateReplayTrade(session, req, config = {}) {
       sourceOrigin,
       session.session_id,
       entryTimeEt,
-      req.setup || "IB_RETEST_B",
+      setupCode,
       req.direction,
       stopTicks,
       contracts,
@@ -529,8 +613,10 @@ export function evaluatePhase2ReadinessLocal(
   dayLogs,
   learnProgress,
   config = {},
-  coachTrades = []
+  coachTrades = [],
+  playbookId = DEFAULT_PLAYBOOK_ID
 ) {
+  const spec = getPlaybookSpec(playbookId);
   const tickVal = Number(config.tick_value_usd_cents || 50);
   const defaultFeeRt = Number(config.default_fee_roundturn_usd_cents || 150);
   const blindTrades = (backtestTrades || []).filter((t) => t.source_origin === "REPLAY_BLIND");
@@ -540,8 +626,8 @@ export function evaluatePhase2ReadinessLocal(
   const blindLogs = (dayLogs || []).filter((d) => d.source_origin === "REPLAY_BLIND");
   const blindNoTrades = blindLogs.filter((d) => d.entry_type === "NO_TRADE");
 
-  // Gate 1
-  const g1 = computeTheoryGateSummary(learnProgress || createEmptyLearnProgress());
+  // Gate 1 (playbook-spezifisch)
+  const g1 = computeTheoryGateSummary(learnProgress || createEmptyLearnProgress(), spec.id);
 
   // Gate 2
   const blindCount = completeBlind.length;
@@ -702,12 +788,13 @@ export function evaluatePhase2ReadinessLocal(
         total_modules: g1.totalModules,
         answered_drills: g1.answeredDrills,
         mastered_drills: g1.masteredDrills,
+        total_drills: g1.totalDrills,
         mastery_pct: round2Str(g1.masteryPct),
       },
-      target: "8/8 Module, >= 20 Drills, >= 85 % Beherrschung",
+      target: `${g1.totalModules}/${g1.totalModules} Module, >= ${g1.minAnswered} Drills, >= 85 % Beherrschung`,
       reason: g1.passed
         ? "Theorie-Fundament und Pflicht-Drills bestanden."
-        : "Schließe alle 8 Micro-Lektionen ab und beherrsche mind. 21 von 24 Pflicht-Drills.",
+        : `Schließe alle ${g1.totalModules} Micro-Lektionen ab und beherrsche mind. 85 % der ${g1.totalDrills} Pflicht-Drills.`,
       warning: null,
     },
     blind_sample: {
@@ -790,6 +877,7 @@ export function evaluatePhase2ReadinessLocal(
 
   const passedGates = Object.values(gates).filter((g) => g.passed).length;
   return {
+    playbook_id: spec.id,
     overall_ready: passedGates === 6,
     passed_gates: passedGates,
     total_gates: 6,

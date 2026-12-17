@@ -9,12 +9,42 @@ import {
   TIMEFRAME_MATRIX,
 } from "./learn_data.js";
 import {
+  ORB15_DRILL_CARDS,
+  ORB15_DRILL_CATEGORY_LABELS,
+  ORB15_GLOSSARY,
+  ORB15_INDICATOR_GUIDE,
+  ORB15_LEARN_MODULES,
+  ORB15_TIMEFRAME_MATRIX,
+} from "./learn_data_orb15.js";
+import { DEFAULT_PLAYBOOK_ID, getPlaybookSpec } from "./playbooks.js";
+import {
   buildDueDrillQueue,
   computeTheoryGateSummary,
   createEmptyLearnProgress,
   rateDrillCard,
   todayIsoUtc,
 } from "./sm2.js";
+
+function getCurriculumForPlaybook(playbookId) {
+  if (playbookId === "orb_15m") {
+    return {
+      modules: ORB15_LEARN_MODULES,
+      drills: ORB15_DRILL_CARDS,
+      categoryLabels: ORB15_DRILL_CATEGORY_LABELS,
+      indicators: ORB15_INDICATOR_GUIDE,
+      mtf: ORB15_TIMEFRAME_MATRIX,
+      glossary: ORB15_GLOSSARY,
+    };
+  }
+  return {
+    modules: LEARN_MODULES,
+    drills: DRILL_CARDS,
+    categoryLabels: DRILL_CATEGORY_LABELS,
+    indicators: INDICATOR_GUIDE,
+    mtf: TIMEFRAME_MATRIX,
+    glossary: GLOSSARY_ITEMS,
+  };
+}
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -374,17 +404,20 @@ export function buildLearnSvgVisual(visualType) {
  */
 export function renderLearnView(container, ctx) {
   const { el, clearNode, learnState, getProgress, saveProgress, toast } = ctx;
+  const playbookId = ctx.playbookId || DEFAULT_PLAYBOOK_ID;
+  const playbookSpec = ctx.playbookSpec || getPlaybookSpec(playbookId);
+  const curriculum = getCurriculumForPlaybook(playbookId);
   clearNode(container);
 
   const progress = getProgress() || createEmptyLearnProgress();
-  const gate1 = computeTheoryGateSummary(progress);
+  const gate1 = computeTheoryGateSummary(progress, playbookId);
 
   // Kopf: Gate-1-Fortschritt & Modus-Umschalter
   const headerCard = el("section", { class: "card learn-hero-card" }, [
     el("div", { class: "card-head" }, [
       el("div", {}, [
-        el("span", { class: "eyebrow", text: "Setup-Akademie · Offline-fähig" }),
-        el("h1", { id: "nav-learn-title", text: "Lernen & SM-2 Drills" }),
+        el("span", { class: "eyebrow", text: `${playbookSpec.short_label} Akademie · Offline-fähig` }),
+        el("h1", { id: "nav-learn-title", text: `Lernen & SM-2 Drills (${playbookSpec.short_label})` }),
       ]),
       el("span", {
         class: `badge ${gate1.passed ? "badge-pos" : "badge-warn"} tabular`,
@@ -414,7 +447,7 @@ export function renderLearnView(container, ctx) {
         role: "tab",
         "aria-selected": String(learnState.subTab === "modules"),
         class: `btn-pill ${learnState.subTab === "modules" ? "is-active" : ""}`,
-        text: `Lernpfad (${gate1.completedModules}/8)`,
+        text: `Lernpfad (${gate1.completedModules}/${gate1.totalModules})`,
         onClick: () => {
           learnState.subTab = "modules";
           renderLearnView(container, ctx);
@@ -449,22 +482,27 @@ export function renderLearnView(container, ctx) {
   container.appendChild(headerCard);
 
   if (learnState.subTab === "modules") {
-    renderModulesSection(container, ctx, progress);
+    renderModulesSection(container, ctx, progress, curriculum);
   } else if (learnState.subTab === "drills") {
-    renderDrillsSection(container, ctx, progress);
+    renderDrillsSection(container, ctx, progress, curriculum);
   } else {
-    renderReferenceSection(container, ctx);
+    renderReferenceSection(container, ctx, curriculum);
   }
 }
 
-function renderModulesSection(container, ctx, progress) {
+function renderModulesSection(container, ctx, progress, curriculum) {
   const { el, learnState, saveProgress, toast } = ctx;
   const completedSet = new Set(progress.completed_modules || []);
+  const modulesList = curriculum.modules;
 
   // Modul-Auswahl (kompaktes Snap-Karussell am Handy, Grid am Desktop)
-  const listWrap = el("div", { class: "learn-module-grid", role: "listbox", "aria-label": "8 Micro-Lektionen" });
+  const listWrap = el("div", {
+    class: "learn-module-grid",
+    role: "listbox",
+    "aria-label": `${modulesList.length} Micro-Lektionen`,
+  });
   let selectedBtn = null;
-  for (const mod of LEARN_MODULES) {
+  for (const mod of modulesList) {
     const isDone = completedSet.has(mod.id);
     const isSelected = learnState.activeModuleId === mod.id;
     const modBtn = el(
@@ -504,7 +542,7 @@ function renderModulesSection(container, ctx, progress) {
     });
   }
 
-  const activeMod = LEARN_MODULES.find((m) => m.id === learnState.activeModuleId) || LEARN_MODULES[0];
+  const activeMod = modulesList.find((m) => m.id === learnState.activeModuleId) || modulesList[0];
   if (!activeMod) return;
   const isDone = completedSet.has(activeMod.id);
 
@@ -582,8 +620,8 @@ function renderModulesSection(container, ctx, progress) {
     quizWrap.appendChild(qBlock);
   });
 
-  const currentModIdx = LEARN_MODULES.findIndex((m) => m.id === activeMod.id);
-  const nextMod = currentModIdx >= 0 && currentModIdx + 1 < LEARN_MODULES.length ? LEARN_MODULES[currentModIdx + 1] : null;
+  const currentModIdx = modulesList.findIndex((m) => m.id === activeMod.id);
+  const nextMod = currentModIdx >= 0 && currentModIdx + 1 < modulesList.length ? modulesList[currentModIdx + 1] : null;
   const actionRow = el("div", { class: "learn-actions-row" }, [
     el("button", {
       type: "button",
@@ -626,13 +664,15 @@ function renderModulesSection(container, ctx, progress) {
   container.appendChild(detailCard);
 }
 
-function renderDrillsSection(container, ctx, progress) {
+function renderDrillsSection(container, ctx, progress, curriculum) {
   const { el, learnState, saveProgress, toast } = ctx;
+  const drillCards = curriculum.drills;
+  const catLabels = curriculum.categoryLabels;
   const today = todayIsoUtc();
   const catFilter = learnState.drillCategory || "ALL";
 
   const filteredCards =
-    catFilter === "ALL" ? DRILL_CARDS : DRILL_CARDS.filter((c) => c.category === catFilter);
+    catFilter === "ALL" ? drillCards : drillCards.filter((c) => c.category === catFilter);
 
   if (typeof learnState.sprintLimit !== "number") {
     learnState.sprintLimit = 5;
@@ -667,14 +707,14 @@ function renderDrillsSection(container, ctx, progress) {
     el("button", {
       type: "button",
       class: `chip ${catFilter === "ALL" ? "is-active" : ""}`,
-      text: `Alle (${DRILL_CARDS.length})`,
+      text: `Alle (${drillCards.length})`,
       onClick: () => {
         learnState.drillCategory = "ALL";
         learnState.drillSessionQueue = null;
         renderLearnView(container, ctx);
       },
     }),
-    ...Object.entries(DRILL_CATEGORY_LABELS).map(([catKey, catLabel]) =>
+    ...Object.entries(catLabels).map(([catKey, catLabel]) =>
       el("button", {
         type: "button",
         class: `chip ${catFilter === catKey ? "is-active" : ""}`,
@@ -691,7 +731,7 @@ function renderDrillsSection(container, ctx, progress) {
   container.appendChild(filterRow);
 
   const currentId = learnState.drillSessionQueue[0];
-  const card = DRILL_CARDS.find((c) => c.id === currentId);
+  const card = drillCards.find((c) => c.id === currentId);
 
   if (!card) {
     container.appendChild(
@@ -699,12 +739,12 @@ function renderDrillsSection(container, ctx, progress) {
         el("h2", { text: "Alle fälligen SM-2-Drills für heute erledigt!" }),
         el("p", {
           class: "muted",
-          text: "Stark durchgezogen. Komm morgen für die nächsten fälligen Karten wieder oder übe frei alle 24 Pflicht-Szenarien.",
+          text: `Stark durchgezogen. Komm morgen für die nächsten fälligen Karten wieder oder übe frei alle ${drillCards.length} Pflicht-Szenarien.`,
         }),
         el("button", {
           type: "button",
           class: "btn btn-primary",
-          text: "Alle 24 Pflicht-Drills frei wiederholen",
+          text: `Alle ${drillCards.length} Pflicht-Drills frei wiederholen`,
           onClick: () => {
             learnState.includeUpcomingDrills = true;
             learnState.drillSessionQueue = null;
@@ -734,7 +774,7 @@ function renderDrillsSection(container, ctx, progress) {
       el("div", {}, [
         el("span", {
           class: "eyebrow",
-          text: `${DRILL_CATEGORY_LABELS[card.category]} · noch ${learnState.drillSessionQueue.length} in dieser Runde`,
+          text: `${catLabels[card.category] || card.category} · noch ${learnState.drillSessionQueue.length} in dieser Runde`,
         }),
         el("h2", { text: card.title }),
       ]),
@@ -850,8 +890,11 @@ function renderDrillsSection(container, ctx, progress) {
   container.appendChild(drillCardEl);
 }
 
-function renderReferenceSection(container, ctx) {
+function renderReferenceSection(container, ctx, curriculum) {
   const { el, learnState } = ctx;
+  const mtfList = curriculum.mtf;
+  const indList = curriculum.indicators;
+  const glossaryList = curriculum.glossary;
 
   // 1. Multi-Timeframe-Matrix (Top-Down)
   const mtfCard = el("section", { class: "card" }, [
@@ -864,7 +907,7 @@ function renderReferenceSection(container, ctx) {
     el(
       "div",
       { class: "learn-mtf-grid" },
-      TIMEFRAME_MATRIX.map((row) =>
+      mtfList.map((row) =>
         el("article", { class: `learn-mtf-card tone-${row.tone}` }, [
           el("div", { class: "learn-mod-top" }, [
             el("span", { class: "eyebrow", text: `${row.step} · ${row.tf}` }),
@@ -883,18 +926,18 @@ function renderReferenceSection(container, ctx) {
   ]);
   container.appendChild(mtfCard);
 
-  // 2. Alle 6 Pflicht-Indikatoren im Detail
+  // 2. Pflicht-Indikatoren im Detail
   const indCard = el("section", { class: "card" }, [
     el("div", { class: "card-head" }, [
       el("div", {}, [
         el("span", { class: "eyebrow", text: "Indikator-Landkarte" }),
-        el("h2", { text: "Alle 6 Indikatoren: Zweck, Regel & Wann ignorieren" }),
+        el("h2", { text: `Alle ${indList.length} Indikatoren: Zweck, Regel & Wann ignorieren` }),
       ]),
     ]),
     el(
       "div",
       { class: "learn-ind-grid" },
-      INDICATOR_GUIDE.map((ind) =>
+      indList.map((ind) =>
         el("article", { class: "learn-ind-card" }, [
           el("div", { class: "learn-mod-top" }, [
             el("strong", { text: ind.name }),
@@ -913,7 +956,7 @@ function renderReferenceSection(container, ctx) {
 
   // 3. Durchsuchbares Glossar (A bis Z)
   const searchTerm = (learnState.glossaryQuery || "").trim().toLowerCase();
-  const filteredGlossary = GLOSSARY_ITEMS.filter(
+  const filteredGlossary = glossaryList.filter(
     (item) =>
       !searchTerm ||
       item.term.toLowerCase().includes(searchTerm) ||
@@ -934,13 +977,13 @@ function renderReferenceSection(container, ctx) {
   const searchInput = el("input", {
     type: "search",
     class: "learn-search-input",
-    placeholder: "Begriff im Glossar suchen (z. B. VWAP, IBH, Runaway, t-Statistik) ...",
+    placeholder: "Begriff im Glossar suchen (z. B. VWAP, OR 15m, IBH, Runaway) ...",
     value: learnState.glossaryQuery || "",
     onInput: (e) => {
       learnState.glossaryQuery = e.target.value;
       const term = learnState.glossaryQuery.trim().toLowerCase();
       while (glossList.firstChild) glossList.removeChild(glossList.firstChild);
-      for (const item of GLOSSARY_ITEMS) {
+      for (const item of glossaryList) {
         if (term && !item.term.toLowerCase().includes(term) && !item.def.toLowerCase().includes(term)) {
           continue;
         }
